@@ -1,47 +1,63 @@
 <div align="center">
-  <img src="assets/logo_120.png" width="110" alt="Luminous Hub logo">
 
-  # Luminous Hub
+<img src="assets/logo_120.png" alt="Luminous Hub logo" width="120">
 
-  **All-in-one PSP `EBOOT.PBP` updater & health checker for all 6 Luminous Series visual novels.**
+# Luminous Hub
 
-  Detects your PSP, checks GitHub Releases for the latest builds, and updates installed `EBOOT.PBP` files in one click — **never touches your `data/` packs or save files**.
+**All-in-one PSP `EBOOT.PBP` updater & health checker for all 6 Luminous Series visual novels.**
+
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20CLI-informational)
+![Language](https://img.shields.io/badge/language-Python%203-3776AB)
+![Version](https://img.shields.io/badge/version-v0.1.0-blue)
+![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
 </div>
+
+> [!CAUTION]
+> **18+ / NSFW & Sensitive Content Notice**
+>
+> **Luminous Hub** only checks and updates open-source homebrew `EBOOT.PBP` files — it contains **zero copyrighted or NSFW content**. However, most supported titles in the *Luminous Series* are adult visual novels (**18+ / NSFW**) or contain sensitive psychological/horror/occult themes. Check each project's own warning before installing.
 
 ---
 
 ## Download
 
-Grab the latest binary from [GitHub Releases](https://github.com/nikita-crt/LuminousHub/releases):
+Grab the latest release from **[GitHub Releases](https://github.com/nikita-crt/LuminousHub/releases/latest)**:
 
 - **Windows:** `LuminousHub.exe`
 - **Linux:** `LuminousHub-x86_64.AppImage` (`chmod +x LuminousHub-x86_64.AppImage`)
 
-## Supported Ports
+## Features
 
-| Project | Game |
-| --- | --- |
-| **Luminous Rabbit** | *Yosuga no Sora* |
-| **Luminous Rabbits** | *Haruka na Sora* |
-| **Luminous Song** | *Saya no Uta* |
-| **Luminous Milk** | *Milk inside a bag of milk* |
-| **Luminous Prohibited** | *euphoria* |
-| **Luminous Black** | *Bible Black* |
+- **Auto-detects PSP** on Windows & Linux (hardened for SD cards whose volume label is `PSP`).
+- **Scans all 6 ports** (`EBOOT.PBP`, scene counts, `voice.pak` cue counts).
+- **One-click updates** directly from GitHub Releases — verifies the `\x00PBP` header before replacing `EBOOT.PBP`.
+- **Safe by design:** never touches your `data/` packs or save files.
 
-## Usage
+## CLI Usage (zero `tkinter` required)
 
-### GUI
-Run `LuminousHub.exe`, `LuminousHub-x86_64.AppImage`, or:
-```bash
-python3 luminous_hub.py
-```
-
-### CLI (zero `tkinter` required)
 ```bash
 python3 luminous_hub.py --list
 python3 luminous_hub.py --scan /run/media/$USER/PSP
 python3 luminous_hub.py --update-all /run/media/$USER/PSP
 ```
+
+---
+
+## Luminous Series
+
+| Project | Target | Themes | Latest |
+| --- | --- | --- | --- |
+| **[Luminous Rabbit](https://github.com/nikita-crt/LuminousRabbit)** | *Yosuga no Sora* (KiriKiri 2) | Sora Summer / Twilight Haruka | `v1.9.13` |
+| **[Luminous Rabbits](https://github.com/nikita-crt/LuminousRabbits)** | *Haruka na Sora* (Entis GLS) | Sora Summer / Twilight Haruka | `v0.1.7` |
+| **[Luminous Song](https://github.com/nikita-crt/LuminousSong)** | *Saya no Uta* (Nitroplus NPA) | Crimson Song / Saya Mist | `v0.1.6` |
+| **[Luminous Milk](https://github.com/nikita-crt/LuminousMilk)** | *Milk inside a bag of milk* (Ren'Py) | Milk Void / Milk Static | `v0.1.5` |
+| **[Luminous Prohibited](https://github.com/nikita-crt/LuminousProhibited)** | *euphoria* (YU-RIS v474) | Prohibited Slate / Clinical White | `v0.1.3` |
+| **[Luminous Black](https://github.com/nikita-crt/LuminousBlack)** | *Bible Black* (ActiveSoft A98) | Obsidian Gold / Crimson Ritual | `v0.1.3` |
+| **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP & updates all 6 | `v0.1.0` |
+
+---
 
 ## License
 
