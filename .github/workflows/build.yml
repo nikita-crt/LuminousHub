@@ -1,0 +1,120 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-exe:
+    name: Windows (LuminousHub.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build LuminousHub.exe
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip pillow pyinstaller certifi
+          python -c "from PIL import Image; Image.open('assets/logo_120.png').convert('RGBA').save('assets/logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128)])"
+          pyinstaller --noconfirm --onefile --windowed `
+            --name LuminousHub `
+            --icon assets/logo.ico `
+            --collect-data certifi `
+            --add-data "assets/logo_120.png;." `
+            luminous_hub.py
+          Remove-Item assets/logo.ico -Force -ErrorAction SilentlyContinue
+          ls dist/LuminousHub.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/LuminousHub.exe
+
+  linux-appimage:
+    name: Linux (LuminousHub-x86_64.AppImage)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Python/Tk & AppImage deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl file libglib2.0-0 python3 python3-pip python3-tk
+          python3 -m pip install --upgrade pip pillow pyinstaller certifi
+
+      - name: Build LuminousHub-x86_64.AppImage
+        run: |
+          chmod +x packaging/appimage/build.sh
+          APPIMAGE_EXTRACT_AND_RUN=1 packaging/appimage/build.sh out/appimage
+
+      - name: Smoke-test AppImage CLI
+        run: |
+          APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/LuminousHub-x86_64.AppImage --list
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: out/appimage/LuminousHub-x86_64.AppImage
+
+  release:
+    name: Publish Release
+    needs: [windows-exe, linux-appimage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-exe
+          path: release_files
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-appimage
+          path: release_files
+
+      - uses: actions/checkout@v4
+        with:
+          path: notes_repo
+          sparse-checkout: RELEASE_NOTES.md
+          sparse-checkout-cone-mode: false
+
+      - name: Extract release notes
+        id: notes
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          echo "name=Luminous Hub ${VER}" >> "$GITHUB_OUTPUT"
+          python3 - "$TAG" <<'PY'
+          import re, sys
+          from pathlib import Path
+          tag = sys.argv[1]
+          p = Path("notes_repo/RELEASE_NOTES.md")
+          txt = p.read_text(encoding="utf-8") if p.is_file() else ""
+          m = re.search(rf"^## {re.escape(tag)}\s*\n(.*?)(?=^---\s*$|^## v|\Z)", txt, re.M | re.S)
+          Path("release_body.md").write_text(m.group(1).strip() if m else "", encoding="utf-8")
+          PY
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.notes.outputs.name }}
+          body_path: release_body.md
+          generate_release_notes: false
+          files: |
+            release_files/LuminousHub.exe
+            release_files/LuminousHub-x86_64.AppImage

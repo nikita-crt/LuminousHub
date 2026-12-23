@@ -1,4 +1,6 @@
 <div align="center">
+  <img src="assets/logo_120.png" width="110" alt="Luminous Hub logo">
+
   # Luminous Hub
 
   **All-in-one PSP `EBOOT.PBP` updater & health checker for all 6 Luminous Series visual novels.**
@@ -7,6 +9,13 @@
 </div>
 
 ---
+
+## Download
+
+Grab the latest binary from [GitHub Releases](https://github.com/nikita-crt/LuminousHub/releases):
+
+- **Windows:** `LuminousHub.exe`
+- **Linux:** `LuminousHub-x86_64.AppImage` (`chmod +x LuminousHub-x86_64.AppImage`)
 
 ## Supported Ports
 
@@ -22,6 +31,7 @@
 ## Usage
 
 ### GUI
+Run `LuminousHub.exe`, `LuminousHub-x86_64.AppImage`, or:
 ```bash
 python3 luminous_hub.py
 ```
