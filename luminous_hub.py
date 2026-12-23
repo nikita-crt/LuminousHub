@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Luminous Hub — All-in-one PSP EBOOT updater & health checker for the Luminous Series.
+
+Detects your PSP Memory Stick / SD card, scans all 6 Luminous Series ports
+(Rabbit, Rabbits, Song, Milk, Prohibited, Black), checks GitHub Releases for
+the latest EBOOT.PBP, and updates them cleanly WITHOUT touching data/ or saves!
+
+Zero copyrighted game assets are included, bundled, or uploaded (MIT License).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import ssl
+import string
+import struct
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+from urllib.request import Request, urlopen
+
+APP_VERSION = "0.1.0"
+GITHUB_OWNER = "nikita-crt"
+
+
+@dataclass(frozen=True)
+class LuminousProject:
+    slug: str
+    title: str
+    game_name: str
+    accent: str
+    min_scripts: int
+    has_voices: bool
+
+
+PROJECTS: list[LuminousProject] = [
+    LuminousProject("LuminousRabbit",     "Luminous Rabbit",     "Yosuga no Sora",               "#6B9BFF", 300, True),
+    LuminousProject("LuminousRabbits",    "Luminous Rabbits",    "Haruka na Sora",               "#9EC5FF", 110, True),
+    LuminousProject("LuminousSong",       "Luminous Song",       "Saya no Uta",                  "#D06678", 55,  True),
+    LuminousProject("LuminousMilk",       "Luminous Milk",       "Milk inside a bag of milk",    "#DA6AD2", 20,  False),
+    LuminousProject("LuminousProhibited", "Luminous Prohibited", "euphoria",                     "#6BB8F2", 450, True),
+    LuminousProject("LuminousBlack",      "Luminous Black",      "Bible Black",                  "#D4A448", 11,  True),
+]
+
+
+def _make_ssl_context() -> ssl.SSLContext:
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _is_psp_root(path: Path) -> bool:
+    return (path / "PSP").is_dir() and (
+        (path / "PSP" / "GAME").is_dir()
+        or (path / "MEMSTICK.IND").is_file()
+        or (path / "MSTK_PRO.IND").is_file()
+    )
+
+
+def detect_psp_roots() -> list[Path]:
+    found: list[Path] = []
+    if os.name == "nt":
+        for letter in string.ascii_uppercase:
+            root = Path(f"{letter}:\\")
+            if root.exists() and _is_psp_root(root):
+                found.append(root)
+    else:
+        for base in (Path("/run/media"), Path("/media"), Path("/mnt")):
+            if not base.is_dir():
+                continue
+            for child in base.iterdir():
+                if _is_psp_root(child):
+                    found.append(child)
+                elif child.is_dir():
+                    try:
+                        for sub in child.iterdir():
+                            if _is_psp_root(sub):
+                                found.append(sub)
+                    except PermissionError:
+                        pass
+    return found
+
+
+def resolve_psp_game_dir(raw_path: Path) -> Path:
+    """Resolve user-chosen PSP path into <root>/PSP/GAME even if volume label is 'PSP'."""
+    if _is_psp_root(raw_path):
+        return raw_path / "PSP" / "GAME"
+    if raw_path.name.upper() == "GAME" and _is_psp_root(raw_path.parent):
+        return raw_path.parent / "PSP" / "GAME"
+    if raw_path.name.upper() == "PSP" and (raw_path / "GAME").is_dir():
+        return raw_path / "GAME"
+    if raw_path.name.upper() == "GAME" and raw_path.parent.name.upper() == "PSP":
+        return raw_path
+    return raw_path
+
+
+def _read_lrpk_count(pak_path: Path) -> int:
+    if not pak_path.is_file():
+        return 0
+    try:
+        with pak_path.open("rb") as f:
+            hdr = f.read(24)
+        if len(hdr) < 24 or hdr[:4] != b"LRPK":
+            return 0
+        return int(struct.unpack_from("<I", hdr, 8)[0])
+    except Exception:
+        return 0
+
+
+def scan_project(psp_game_dir: Path, proj: LuminousProject) -> dict:
+    target = psp_game_dir / proj.slug
+    eboot = target / "EBOOT.PBP"
+    data = target / "data"
+    scripts_dir = data / "scripts"
+    sc_count = sum(1 for p in scripts_dir.iterdir() if p.is_file() and p.suffix.lower() == ".lrvn") if scripts_dir.is_dir() else 0
+    voices = _read_lrpk_count(data / "voice.pak") if proj.has_voices else 0
+    installed = target.is_dir() and (eboot.is_file() or sc_count > 0)
+    return {
+        "project": proj,
+        "target": target,
+        "installed": installed,
+        "eboot_ok": eboot.is_file(),
+        "eboot_mb": (eboot.stat().st_size / 1048576.0) if eboot.is_file() else 0.0,
+        "scripts": sc_count,
+        "data_ok": sc_count >= proj.min_scripts,
+        "voices": voices,
+    }
+
+
+def fetch_latest_eboot_info(proj: LuminousProject, timeout: float = 10.0) -> dict:
+    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{proj.slug}/releases/latest"
+    req = Request(url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
+    with urlopen(req, timeout=timeout, context=_make_ssl_context()) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    tag = data.get("tag_name", "?")
+    eboot_url = None
+    eboot_size = 0
+    for asset in data.get("assets", []):
+        if asset.get("name") == "EBOOT.PBP":
+            eboot_url = asset.get("browser_download_url")
+            eboot_size = int(asset.get("size", 0))
+            break
+    return {"slug": proj.slug, "tag": tag, "eboot_url": eboot_url, "eboot_size": eboot_size}
+
+
+def download_and_install_eboot(
+    target_dir: Path,
+    eboot_url: str,
+    progress_cb: Optional[Callable[[str], None]] = None,
+) -> Path:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_dir / "EBOOT.PBP.tmp"
+    final_path = target_dir / "EBOOT.PBP"
+    if progress_cb:
+        progress_cb(f"Downloading {eboot_url} ...")
+    req = Request(eboot_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
+    with urlopen(req, timeout=60.0, context=_make_ssl_context()) as resp, tmp_path.open("wb") as out:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            out.write(chunk)
+    # Sanity check PSP PBP header (\x00PBP)
+    with tmp_path.open("rb") as f:
+        magic = f.read(4)
+    if magic != b"\x00PBP":
+        tmp_path.unlink(missing_ok=True)
+        raise ValueError(f"Downloaded file is not a valid PSP EBOOT.PBP (magic={magic!r})")
+    tmp_path.replace(final_path)
+    if progress_cb:
+        progress_cb(f"Updated {final_path} ({final_path.stat().st_size / 1048576:.2f} MB)")
+    return final_path
+
+
+def launch_gui() -> int:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+
+    BG = "#0B0C12"
+    PANEL = "#141622"
+    HEADER = "#1E2235"
+    TEXT = "#F4F6FC"
+    MUTED = "#A6B0C8"
+    MINT = "#7FD8A8"
+    GOLD = "#E4B85A"
+
+    root = tk.Tk()
+    root.title(f"Luminous Hub v{APP_VERSION} — PSP Series Updater")
+    root.geometry("760x560")
+    root.minsize(700, 500)
+    root.configure(bg=BG)
+
+    hdr = tk.Frame(root, bg=HEADER, height=70)
+    hdr.pack(fill="x")
+    hdr.pack_propagate(False)
+    tb = tk.Frame(hdr, bg=HEADER)
+    tb.pack(side="left", padx=18, pady=12)
+    tk.Label(tb, text=f"Luminous Hub  v{APP_VERSION}", font=("Segoe UI", 16, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
+    tk.Label(tb, text="All-in-one PSP EBOOT.PBP updater for all 6 Luminous Series ports  ·  Never touches saves or data/",
+             font=("Segoe UI", 9), fg=MUTED, bg=HEADER).pack(anchor="w")
+
+    top = tk.Frame(root, bg=BG, padx=18, pady=10)
+    top.pack(fill="x")
+    psp_var = tk.StringVar()
+    tk.Label(top, text="PSP / GAME folder:", font=("Segoe UI", 9, "bold"), fg=TEXT, bg=BG).pack(side="left")
+    tk.Entry(top, textvariable=psp_var, font=("Segoe UI", 9), bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="solid", bd=1).pack(side="left", fill="x", expand=True, padx=8, ipady=3)
+    tk.Button(top, text="Detect PSP", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=10,
+              command=lambda: _detect()).pack(side="left", padx=(0, 6))
+    tk.Button(top, text="Browse...", bg=PANEL, fg=TEXT, relief="flat", padx=10,
+              command=lambda: _browse()).pack(side="left")
+
+    cards_frame = tk.Frame(root, bg=BG, padx=18)
+    cards_frame.pack(fill="both", expand=True)
+
+    status_var = tk.StringVar(value="Connect your PSP in USB mode or browse to your PSP/GAME folder.")
+    release_cache: dict[str, dict] = {}
+    row_widgets: dict[str, dict] = {}
+
+    for proj in PROJECTS:
+        row = tk.Frame(cards_frame, bg=PANEL, bd=1, relief="solid")
+        row.pack(fill="x", pady=4)
+        tk.Frame(row, bg=proj.accent, width=6).pack(side="left", fill="y")
+        info = tk.Frame(row, bg=PANEL, padx=10, pady=6)
+        info.pack(side="left", fill="x", expand=True)
+        tk.Label(info, text=f"{proj.title}  —  {proj.game_name}", font=("Segoe UI", 10, "bold"), fg=TEXT, bg=PANEL).pack(anchor="w")
+        local_lbl = tk.Label(info, text="Not scanned yet", font=("Segoe UI", 9), fg=MUTED, bg=PANEL)
+        local_lbl.pack(anchor="w")
+        rel_lbl = tk.Label(row, text="Latest: —", font=("Segoe UI", 9, "bold"), fg=GOLD, bg=PANEL, padx=8)
+        rel_lbl.pack(side="left")
+        btn = tk.Button(row, text="Update EBOOT", bg="#28314A", fg="#FFFFFF", relief="flat", padx=10, pady=4,
+                        state="disabled", command=lambda p=proj: _update_one(p))
+        btn.pack(side="right", padx=10, pady=6)
+        row_widgets[proj.slug] = {"local": local_lbl, "rel": rel_lbl, "btn": btn}
+
+    bot = tk.Frame(root, bg=BG, padx=18, pady=10)
+    bot.pack(fill="x")
+    tk.Label(bot, textvariable=status_var, font=("Segoe UI", 9), fg=MUTED, bg=BG).pack(anchor="w", pady=(0, 6))
+    btn_row = tk.Frame(bot, bg=BG)
+    btn_row.pack(fill="x")
+    tk.Button(btn_row, text="Scan PSP", bg=PANEL, fg=TEXT, padx=14, pady=6, command=lambda: _scan()).pack(side="left")
+    tk.Button(btn_row, text="Check Releases", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
+              command=lambda: _check_releases()).pack(side="left", padx=8)
+    tk.Button(btn_row, text="Update All Installed", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
+              command=lambda: _update_all()).pack(side="right")
+
+    def _detect():
+        roots = detect_psp_roots()
+        if not roots:
+            messagebox.showinfo("Luminous Hub", "No PSP drive detected. Connect your PSP in USB mode and try again.")
+            return
+        psp_var.set(str(roots[0] / "PSP" / "GAME"))
+        _scan()
+
+    def _browse():
+        d = filedialog.askdirectory(title="Select PSP Drive or PSP/GAME Folder")
+        if d:
+            psp_var.set(str(resolve_psp_game_dir(Path(d))))
+            _scan()
+
+    def _scan():
+        raw = psp_var.get().strip()
+        if not raw:
+            return
+        gdir = resolve_psp_game_dir(Path(raw))
+        found = 0
+        for proj in PROJECTS:
+            st = scan_project(gdir, proj)
+            w = row_widgets[proj.slug]
+            if st["installed"]:
+                found += 1
+                eb = f"EBOOT {st['eboot_mb']:.2f} MB" if st["eboot_ok"] else "EBOOT MISSING"
+                dt = f"{st['scripts']} scenes" + (f" · {st['voices']:,} voices" if st["voices"] else "")
+                w["local"].configure(text=f"Installed  ·  {eb}  ·  {dt}", fg=MINT if st["data_ok"] and st["eboot_ok"] else GOLD)
+            else:
+                w["local"].configure(text="Not installed on this PSP", fg=MUTED)
+            if proj.slug in release_cache and release_cache[proj.slug].get("eboot_url"):
+                w["btn"].configure(state="normal")
+        status_var.set(f"Scanned {gdir} — found {found} / {len(PROJECTS)} Luminous games installed.")
+
+    def _check_releases():
+        status_var.set("Checking GitHub Releases for all 6 Luminous projects...")
+        def work():
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for proj, fut in [(p, ex.submit(fetch_latest_eboot_info, p)) for p in PROJECTS]:
+                    try:
+                        info = fut.result()
+                        release_cache[proj.slug] = info
+                        tag = info["tag"]
+                        mb = info["eboot_size"] / 1048576.0
+                        root.after(0, lambda p=proj, t=tag, m=mb: (
+                            row_widgets[p.slug]["rel"].configure(text=f"{t} ({m:.2f} MB)"),
+                            row_widgets[p.slug]["btn"].configure(state="normal"),
+                        ))
+                    except Exception as e:
+                        root.after(0, lambda p=proj, err=str(e): row_widgets[p.slug]["rel"].configure(text="Error"))
+            root.after(0, lambda: status_var.set("Latest releases loaded! Click Update EBOOT or Update All Installed."))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_one(proj: LuminousProject):
+        raw = psp_var.get().strip()
+        if not raw:
+            messagebox.showwarning("Luminous Hub", "Select a PSP/GAME folder first.")
+            return
+        info = release_cache.get(proj.slug)
+        if not info or not info.get("eboot_url"):
+            messagebox.showwarning("Luminous Hub", "Click Check Releases first.")
+            return
+        gdir = resolve_psp_game_dir(Path(raw))
+        target = gdir / proj.slug
+        def work():
+            try:
+                download_and_install_eboot(target, info["eboot_url"],
+                                           lambda m: root.after(0, lambda msg=m: status_var.set(msg)))
+                root.after(0, lambda: (_scan(), messagebox.showinfo("Luminous Hub", f"Updated {proj.title} to {info['tag']}!")))
+            except Exception as e:
+                root.after(0, lambda err=str(e): messagebox.showerror("Update Failed", err))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_all():
+        raw = psp_var.get().strip()
+        if not raw or not release_cache:
+            messagebox.showwarning("Luminous Hub", "Scan your PSP and click Check Releases first.")
+            return
+        gdir = resolve_psp_game_dir(Path(raw))
+        def work():
+            updated = 0
+            for proj in PROJECTS:
+                st = scan_project(gdir, proj)
+                info = release_cache.get(proj.slug)
+                if st["installed"] and info and info.get("eboot_url"):
+                    download_and_install_eboot(st["target"], info["eboot_url"],
+                                               lambda m: root.after(0, lambda msg=m: status_var.set(msg)))
+                    updated += 1
+            root.after(0, lambda: (_scan(), messagebox.showinfo("Luminous Hub", f"Updated {updated} installed EBOOT.PBP file(s)!")))
+        threading.Thread(target=work, daemon=True).start()
+
+    root.mainloop()
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Luminous Hub — PSP Series EBOOT Updater")
+    ap.add_argument("--list", action="store_true", help="List all 6 Luminous projects & latest GitHub releases")
+    ap.add_argument("--scan", type=Path, help="Scan a PSP drive or PSP/GAME folder")
+    ap.add_argument("--update-all", type=Path, help="Update EBOOT.PBP for every installed Luminous game on a PSP")
+    args = ap.parse_args()
+
+    if args.list:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            futs = [(p, ex.submit(fetch_latest_eboot_info, p)) for p in PROJECTS]
+            for p, f in futs:
+                info = f.result()
+                print(f"{p.slug:20s}  {info['tag']:8s}  EBOOT={info['eboot_size']/1048576:.2f} MB  ({p.game_name})")
+        return 0
+
+    if args.scan:
+        gdir = resolve_psp_game_dir(args.scan)
+        print(f"Scanning {gdir}:")
+        for p in PROJECTS:
+            st = scan_project(gdir, p)
+            status = "INSTALLED" if st["installed"] else "—"
+            print(f"  {p.slug:20s}  {status:9s}  eboot={st['eboot_mb']:.2f}MB  scripts={st['scripts']:3d}  voices={st['voices']:,}")
+        return 0
+
+    if args.update_all:
+        gdir = resolve_psp_game_dir(args.update_all)
+        for p in PROJECTS:
+            st = scan_project(gdir, p)
+            if st["installed"]:
+                info = fetch_latest_eboot_info(p)
+                if info.get("eboot_url"):
+                    download_and_install_eboot(st["target"], info["eboot_url"], print)
+        return 0
+
+    return launch_gui()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
