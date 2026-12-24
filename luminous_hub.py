@@ -45,7 +45,7 @@ PROJECTS: list[LuminousProject] = [
     LuminousProject("LuminousMilk",       "Luminous Milk",       "Milk inside a bag of milk",    "#DA6AD2", 20,  False),
     LuminousProject("LuminousProhibited", "Luminous Prohibited", "euphoria",                     "#6BB8F2", 450, True),
     LuminousProject("LuminousBlack",      "Luminous Black",      "Bible Black",                  "#D4A448", 11,  True),
-    LuminousProject("LuminousAgape",      "Luminous Agape",      "Maggot Baits",                 "#C33A4C", 170, True),
+    LuminousProject("LuminousAgape",      "Luminous Agape",      "Maggot Baits",                 "#E4862A", 170, True),
     LuminousProject("LuminousDead",       "Luminous Dead",       "Dead Days",                    "#56B89A", 200, True),
 ]
 
