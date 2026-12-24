@@ -23,8 +23,9 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.2"
+APP_VERSION = "0.1.3"
 GITHUB_OWNER = "nikita-crt"
+HUB_REPO = "LuminousHub"
 
 
 @dataclass(frozen=True)
@@ -204,8 +205,10 @@ def launch_gui() -> int:
     tb = tk.Frame(hdr, bg=HEADER)
     tb.pack(side="left", padx=18, pady=12)
     tk.Label(tb, text=f"Luminous Hub  v{APP_VERSION}", font=("Segoe UI", 16, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
-    tk.Label(tb, text="All-in-one PSP EBOOT.PBP updater for all 6 Luminous Series ports  ·  Never touches saves or data/",
+    tk.Label(tb, text="All-in-one PSP EBOOT.PBP updater for all 8 Luminous Series ports  ·  Never touches saves or data/",
              font=("Segoe UI", 9), fg=MUTED, bg=HEADER).pack(anchor="w")
+    tk.Button(hdr, text="Update Hub", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=12, pady=5,
+              command=lambda: _update_hub()).pack(side="right", padx=18)
 
     top = tk.Frame(root, bg=BG, padx=18, pady=10)
     top.pack(fill="x")
@@ -285,8 +288,79 @@ def launch_gui() -> int:
                 w["btn"].configure(state="normal")
         status_var.set(f"Scanned {gdir} — found {found} / {len(PROJECTS)} Luminous games installed.")
 
+    def _update_hub():
+        status_var.set("Checking GitHub Releases for Luminous Hub updates...")
+
+        def work():
+            import sys
+            import webbrowser
+            url = f"https://api.github.com/repos/{GITHUB_OWNER}/{HUB_REPO}/releases/latest"
+            req = Request(url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
+            try:
+                with urlopen(req, timeout=15, context=_make_ssl_context()) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except Exception as e:
+                root.after(0, lambda err=str(e): (
+                    status_var.set(f"Hub update check failed: {err}"),
+                    messagebox.showerror("Luminous Hub", f"Could not check for updates:\n{err}"),
+                ))
+                return
+
+            tag = data.get("tag_name") or ""
+            html_url = data.get("html_url") or f"https://github.com/{GITHUB_OWNER}/{HUB_REPO}/releases/latest"
+            if tag == f"v{APP_VERSION}" or not tag:
+                root.after(0, lambda: (
+                    status_var.set(f"Luminous Hub is up to date (v{APP_VERSION})."),
+                    messagebox.showinfo("Luminous Hub", f"You already have the latest version (v{APP_VERSION})."),
+                ))
+                return
+
+            assets = {a.get("name", ""): a.get("browser_download_url", "") for a in data.get("assets", [])}
+            appimage_path = os.environ.get("APPIMAGE")
+            if appimage_path and assets.get("LuminousHub-x86_64.AppImage"):
+                try:
+                    dl_url = assets["LuminousHub-x86_64.AppImage"]
+                    root.after(0, lambda: status_var.set(f"Downloading Luminous Hub {tag}..."))
+                    req2 = Request(dl_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
+                    tmp = Path(appimage_path + ".new")
+                    with urlopen(req2, timeout=60, context=_make_ssl_context()) as r2:
+                        tmp.write_bytes(r2.read())
+                    os.chmod(tmp, 0o755)
+                    os.replace(tmp, appimage_path)
+                    root.after(0, lambda: (
+                        status_var.set(f"Updated to Luminous Hub {tag}! Restart to use it."),
+                        messagebox.showinfo("Luminous Hub", f"Updated to {tag}!\nPlease close and reopen Luminous Hub."),
+                    ))
+                    return
+                except Exception as e:
+                    root.after(0, lambda err=str(e): messagebox.showerror("Hub Update Failed", err))
+                    return
+
+            if getattr(sys, "frozen", False) and os.name == "nt" and assets.get("LuminousHub.exe"):
+                try:
+                    dl_url = assets["LuminousHub.exe"]
+                    exe_path = Path(sys.executable)
+                    new_path = exe_path.with_name(f"LuminousHub-{tag}.exe")
+                    root.after(0, lambda: status_var.set(f"Downloading LuminousHub {tag}.exe..."))
+                    req2 = Request(dl_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
+                    with urlopen(req2, timeout=60, context=_make_ssl_context()) as r2:
+                        new_path.write_bytes(r2.read())
+                    root.after(0, lambda: (
+                        status_var.set(f"Saved {new_path.name} next to this app."),
+                        messagebox.showinfo("Luminous Hub", f"Downloaded {tag} as:\n{new_path}"),
+                    ))
+                    return
+                except Exception as e:
+                    root.after(0, lambda err=str(e): messagebox.showerror("Hub Update Failed", err))
+                    return
+
+            webbrowser.open(html_url)
+            root.after(0, lambda: status_var.set(f"Opened Luminous Hub {tag} release page in browser."))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _check_releases():
-        status_var.set("Checking GitHub Releases for all 6 Luminous projects...")
+        status_var.set(f"Checking GitHub Releases for all {len(PROJECTS)} Luminous projects...")
         def work():
             with ThreadPoolExecutor(max_workers=6) as ex:
                 for proj, fut in [(p, ex.submit(fetch_latest_eboot_info, p)) for p in PROJECTS]:
