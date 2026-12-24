@@ -4,11 +4,11 @@
 
 # Luminous Hub
 
-**All-in-one PSP `EBOOT.PBP` updater & health checker for all 8 Luminous Series visual novels.**
+**All-in-one PSP `EBOOT.PBP` updater & health checker for all 10 Luminous Series visual novels.**
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20CLI-informational)
 ![Language](https://img.shields.io/badge/language-Python%203-3776AB)
-![Version](https://img.shields.io/badge/version-v0.1.4-blue)
+![Version](https://img.shields.io/badge/version-v0.1.7-blue)
 ![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -31,7 +31,7 @@ Grab the latest release from **[GitHub Releases](https://github.com/nikita-crt/L
 ## Features
 
 - **Auto-detects PSP** on Windows & Linux (hardened for SD cards whose volume label is `PSP`).
-- **Scans all 8 ports** (`EBOOT.PBP`, scene counts, `voice.pak` cue counts).
+- **Scans all 10 ports** (`EBOOT.PBP`, scene counts, `voice.pak` cue counts).
 - **Live update status badges:** shows **`✓ Up to date`** (green) vs **`↑ Update available`** (gold) per installed game.
 - **One-click updates** directly from GitHub Releases — verifies the `\x00PBP` header before replacing `EBOOT.PBP`.
 - **Self-update button (`Update Hub`)** to update Luminous Hub itself from inside the app.
@@ -57,11 +57,11 @@ python3 luminous_hub.py --update-all /run/media/$USER/PSP
 | **[Luminous Milk](https://github.com/nikita-crt/LuminousMilk)** | *Milk inside a bag of milk* (Ren'Py) | Milk Void / Milk Static | `v0.1.8` |
 | **[Luminous Prohibited](https://github.com/nikita-crt/LuminousProhibited)** | *euphoria* (YU-RIS v474) | Prohibited Slate / Clinical White | `v0.1.6` |
 | **[Luminous Black](https://github.com/nikita-crt/LuminousBlack)** | *Bible Black* (ActiveSoft A98) | Obsidian Gold / Crimson Ritual | `v0.1.6` |
-| **[Luminous Agape](https://github.com/nikita-crt/LuminousAgape)** | *Maggot Baits* (YU-RIS v481) | Agape Amber | `v0.1.2` |
-| **[Luminous Dead](https://github.com/nikita-crt/LuminousDead)** | *Dead Days* (YU-RIS v500) | Dead Ash | `v0.1.2` |
-| **[You Me and Luminous](https://github.com/nikita-crt/YouMeAndLuminous)** | *You and Me and Her* (Nitroplus NPK3) | Miyuki Rose / Aoi Sky | `v0.2.1` |
-| **[Luminous Muramasa](https://github.com/nikita-crt/LuminousMuramasa)** | *Full Metal Daemon Muramasa* (Nitroplus NPK3) | Forged Crimson / Tachi Gold | `v0.1.2` |
-| **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP, update status & self-update | `v0.1.6` |
+| **[Luminous Agape](https://github.com/nikita-crt/LuminousAgape)** | *Maggot Baits* (YU-RIS v481) | Agape Amber | `v0.1.3` |
+| **[Luminous Dead](https://github.com/nikita-crt/LuminousDead)** | *Dead Days* (YU-RIS v500) | Dead Ash | `v0.1.3` |
+| **[You Me and Luminous](https://github.com/nikita-crt/YouMeAndLuminous)** | *You and Me and Her* (Nitroplus NPK3) | Miyuki Rose / Aoi Sky | `v0.2.2` |
+| **[Luminous Muramasa](https://github.com/nikita-crt/LuminousMuramasa)** | *Full Metal Daemon Muramasa* (Nitroplus NPK3) | Forged Crimson / Tachi Gold | `v0.1.3` |
+| **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP, update status & self-update | `v0.1.7` |
 
 ---
 

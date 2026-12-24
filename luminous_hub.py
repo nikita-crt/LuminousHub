@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Luminous Hub — All-in-one PSP EBOOT updater & health checker for the Luminous Series.
 
-Detects your PSP Memory Stick / SD card, scans all 6 Luminous Series ports
+Detects your PSP Memory Stick / SD card, scans all 10 Luminous Series ports
 (Rabbit, Rabbits, Song, Milk, Prohibited, Black), checks GitHub Releases for
 the latest EBOOT.PBP, and updates them cleanly WITHOUT touching data/ or saves!
 
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.6"
+APP_VERSION = "0.1.7"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -209,7 +209,7 @@ def launch_gui() -> int:
     tb = tk.Frame(hdr, bg=HEADER)
     tb.pack(side="left", padx=18, pady=12)
     tk.Label(tb, text=f"Luminous Hub  v{APP_VERSION}", font=("Segoe UI", 16, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
-    tk.Label(tb, text="All-in-one PSP EBOOT.PBP updater for all 8 Luminous Series ports  ·  Never touches saves or data/",
+    tk.Label(tb, text="All-in-one PSP EBOOT.PBP updater for all 10 Luminous Series ports  ·  Never touches saves or data/",
              font=("Segoe UI", 9), fg=MUTED, bg=HEADER).pack(anchor="w")
     tk.Button(hdr, text="Update Hub", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=12, pady=5,
               command=lambda: _update_hub()).pack(side="right", padx=18)
