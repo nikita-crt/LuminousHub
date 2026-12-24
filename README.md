@@ -60,6 +60,7 @@ python3 luminous_hub.py --update-all /run/media/$USER/PSP
 | **[Luminous Agape](https://github.com/nikita-crt/LuminousAgape)** | *Maggot Baits* (YU-RIS v481) | Agape Crimson | `v0.1.1` |
 | **[Luminous Dead](https://github.com/nikita-crt/LuminousDead)** | *Dead Days* (YU-RIS v500) | Dead Ash | `v0.1.2` |
 | **[You Me and Luminous](https://github.com/nikita-crt/YouMeAndLuminous)** | *You and Me and Her: A Love Story* (Nitroplus NPK3) | Miyuki Rose / Aoi Sky | `v0.1.0` |
+| **[Luminous Muramasa](https://github.com/nikita-crt/LuminousMuramasa)** | *Full Metal Daemon Muramasa* (Nitroplus NPK3) | Forged Crimson / Tachi Gold | `v0.1.0` |
 | **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP, update status & self-update | `v0.1.4` |
 
 ---
