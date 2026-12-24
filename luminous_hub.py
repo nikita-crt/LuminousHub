@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.3"
+APP_VERSION = "0.1.4"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -124,12 +124,14 @@ def scan_project(psp_game_dir: Path, proj: LuminousProject) -> dict:
     sc_count = sum(1 for p in scripts_dir.iterdir() if p.is_file() and p.suffix.lower() == ".lrvn") if scripts_dir.is_dir() else 0
     voices = _read_lrpk_count(data / "voice.pak") if proj.has_voices else 0
     installed = target.is_dir() and (eboot.is_file() or sc_count > 0)
+    eboot_bytes = eboot.stat().st_size if eboot.is_file() else 0
     return {
         "project": proj,
         "target": target,
         "installed": installed,
         "eboot_ok": eboot.is_file(),
-        "eboot_mb": (eboot.stat().st_size / 1048576.0) if eboot.is_file() else 0.0,
+        "eboot_bytes": eboot_bytes,
+        "eboot_mb": (eboot_bytes / 1048576.0) if eboot_bytes else 0.0,
         "scripts": sc_count,
         "data_ok": sc_count >= proj.min_scripts,
         "voices": voices,
@@ -268,14 +270,39 @@ def launch_gui() -> int:
             psp_var.set(str(resolve_psp_game_dir(Path(d))))
             _scan()
 
+    scan_cache: dict[str, dict] = {}
+
+    def _refresh_badge(proj: LuminousProject) -> tuple[int, int]:
+        w = row_widgets[proj.slug]
+        st = scan_cache.get(proj.slug)
+        info = release_cache.get(proj.slug)
+        if not info:
+            return (0, 0)
+        tag = info["tag"]
+        mb = info["eboot_size"] / 1048576.0
+        if st and st["installed"]:
+            if st["eboot_ok"] and info["eboot_size"] > 0 and st["eboot_bytes"] == info["eboot_size"]:
+                w["rel"].configure(text=f"✓ Up to date ({tag})", fg=MINT)
+                w["btn"].configure(text="Reinstall", state="normal")
+                return (1, 0)
+            w["rel"].configure(text=f"↑ Update available ({tag})", fg=GOLD)
+            w["btn"].configure(text="Update EBOOT", state="normal")
+            return (0, 1)
+        w["rel"].configure(text=f"{tag} ({mb:.2f} MB)", fg=MUTED)
+        w["btn"].configure(text="Install EBOOT", state="normal")
+        return (0, 0)
+
     def _scan():
         raw = psp_var.get().strip()
         if not raw:
             return
         gdir = resolve_psp_game_dir(Path(raw))
         found = 0
+        up_to_date = 0
+        outdated = 0
         for proj in PROJECTS:
             st = scan_project(gdir, proj)
+            scan_cache[proj.slug] = st
             w = row_widgets[proj.slug]
             if st["installed"]:
                 found += 1
@@ -284,9 +311,13 @@ def launch_gui() -> int:
                 w["local"].configure(text=f"Installed  ·  {eb}  ·  {dt}", fg=MINT if st["data_ok"] and st["eboot_ok"] else GOLD)
             else:
                 w["local"].configure(text="Not installed on this PSP", fg=MUTED)
-            if proj.slug in release_cache and release_cache[proj.slug].get("eboot_url"):
-                w["btn"].configure(state="normal")
-        status_var.set(f"Scanned {gdir} — found {found} / {len(PROJECTS)} Luminous games installed.")
+            u, o = _refresh_badge(proj)
+            up_to_date += u
+            outdated += o
+        if release_cache:
+            status_var.set(f"Scanned {gdir} — {found} installed  ·  {up_to_date} up to date  ·  {outdated} update(s) available.")
+        else:
+            status_var.set(f"Scanned {gdir} — found {found} / {len(PROJECTS)} Luminous games installed.")
 
     def _update_hub():
         status_var.set("Checking GitHub Releases for Luminous Hub updates...")
@@ -367,15 +398,21 @@ def launch_gui() -> int:
                     try:
                         info = fut.result()
                         release_cache[proj.slug] = info
-                        tag = info["tag"]
-                        mb = info["eboot_size"] / 1048576.0
-                        root.after(0, lambda p=proj, t=tag, m=mb: (
-                            row_widgets[p.slug]["rel"].configure(text=f"{t} ({m:.2f} MB)"),
-                            row_widgets[p.slug]["btn"].configure(state="normal"),
-                        ))
-                    except Exception as e:
-                        root.after(0, lambda p=proj, err=str(e): row_widgets[p.slug]["rel"].configure(text="Error"))
-            root.after(0, lambda: status_var.set("Latest releases loaded! Click Update EBOOT or Update All Installed."))
+                        root.after(0, lambda p=proj: _refresh_badge(p))
+                    except Exception:
+                        root.after(0, lambda p=proj: row_widgets[p.slug]["rel"].configure(text="Error", fg=GOLD))
+            def finish():
+                up_to_date = 0
+                outdated = 0
+                for p in PROJECTS:
+                    u, o = _refresh_badge(p)
+                    up_to_date += u
+                    outdated += o
+                if scan_cache:
+                    status_var.set(f"Releases checked — {up_to_date} up to date  ·  {outdated} update(s) available.")
+                else:
+                    status_var.set("Latest releases loaded! Click Scan PSP to compare against your PSP.")
+            root.after(0, finish)
         threading.Thread(target=work, daemon=True).start()
 
     def _update_one(proj: LuminousProject):
