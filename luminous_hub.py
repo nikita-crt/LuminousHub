@@ -461,7 +461,7 @@ def launch_gui() -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Luminous Hub — PSP Series EBOOT Updater")
-    ap.add_argument("--list", action="store_true", help="List all 6 Luminous projects & latest GitHub releases")
+    ap.add_argument("--list", action="store_true", help="List all Luminous Series projects & latest GitHub releases")
     ap.add_argument("--scan", type=Path, help="Scan a PSP drive or PSP/GAME folder")
     ap.add_argument("--update-all", type=Path, help="Update EBOOT.PBP for every installed Luminous game on a PSP")
     args = ap.parse_args()
@@ -470,8 +470,11 @@ def main() -> int:
         with ThreadPoolExecutor(max_workers=6) as ex:
             futs = [(p, ex.submit(fetch_latest_eboot_info, p)) for p in PROJECTS]
             for p, f in futs:
-                info = f.result()
-                print(f"{p.slug:20s}  {info['tag']:8s}  EBOOT={info['eboot_size']/1048576:.2f} MB  ({p.game_name})")
+                try:
+                    info = f.result()
+                    print(f"{p.slug:20s}  {info['tag']:8s}  EBOOT={info['eboot_size']/1048576:.2f} MB  ({p.game_name})")
+                except Exception as exc:
+                    print(f"{p.slug:20s}  {'(pending)':8s}  —  ({p.game_name}) [{exc}]")
         return 0
 
     if args.scan:
