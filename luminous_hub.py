@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.4"
+APP_VERSION = "0.1.5"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -47,6 +47,7 @@ PROJECTS: list[LuminousProject] = [
     LuminousProject("LuminousBlack",      "Luminous Black",      "Bible Black",                  "#D4A448", 11,  True),
     LuminousProject("LuminousAgape",      "Luminous Agape",      "Maggot Baits",                 "#E4862A", 170, True),
     LuminousProject("LuminousDead",       "Luminous Dead",       "Dead Days",                    "#56B89A", 200, True),
+    LuminousProject("YouMeAndLuminous",   "You Me and Luminous", "You and Me and Her (Totono)",  "#FF5C8A", 672, True),
 ]
 
 
