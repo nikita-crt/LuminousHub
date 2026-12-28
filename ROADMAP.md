@@ -1,0 +1,37 @@
+# Luminous Series — Architecture & Maintainability Roadmap
+
+Notes from real maintenance across all 10 Luminous ports (PSP + Linux + Windows).
+Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ codebase where fixing one bug fixes it everywhere.
+
+## What Makes the Codebase Feel Human
+1. **Small, focused modules:** break up 2,600–3,000 line files (`src/main.cpp`, `src/vn_engine.cpp`) by responsibility.
+2. **One shared core:** avoid copy-pasting the same fix across 6–10 repositories (e.g., `ARGB8888` logo fix, `Update Launcher`, `pl_mpeg` integration, `.desktop` metadata).
+3. **Comments explain *why*, not *what*:** drop hype/marketing comments (`"Ultra-fast PSP path!"`, `"~14x smaller!"`) and keep short technical notes where something isn't obvious (e.g., why RGB565 is used for PSP VRAM or why `-bf 0` disables B-frames).
+4. **Honest, concise docs & commits:** short READMEs with real build steps and known limitations; plain commit messages (`Fix swapped R/B logo colors`).
+5. **Fast, focused tests:** small unit tests for script compilers, `ascii_stem()`, choice branching, and PSP path detection so regressions are caught before shipping.
+
+## Phases
+
+### Phase 1 — Shared Core (`LuminousCore`)
+- [x] Create `/mnt/BIG_GAMES/LuminousCore` on HDD
+- [x] Define per-game metadata in `games/*.json` (slug, title, engine, colors, movie sources, script thresholds)
+- [x] Extract shared Python launcher helpers into `setup_base.py` (PSP detection, HDD staging, self-updater, MPEG-1 video conversion)
+- [x] Move canonical `mpeg_player.hpp`, `mpeg_player.cpp`, and `pl_mpeg.h` into `core/`
+- [x] Add `tests/test_core.py` for config validation, version parsing, and PSP path logic
+
+### Phase 2 — Pilot Cleanup (`YouMeAndLuminous`)
+- [x] Add `tests/test_sq_compile.py` (tests `ascii_stem`, `OP_TEXT` order, 4-arg `OP_CHAR`, choice branching, `SetChoice00` narration)
+- [x] Clean hype/exaggerated comments in `src/mpeg_player.hpp`, `src/mpeg_player.cpp`, and `src/main.cpp`
+- [x] Extract `Screen::MoviePlayer` and `LrmvReader` from `src/main.cpp` into `src/movie_screen.{hpp,cpp}`
+- [x] Extract `ThumbCache` from `src/main.cpp` into `src/thumb_cache.{hpp,cpp}`
+- [ ] Split `src/vn_engine.cpp` into `vn_audio.cpp`, `vn_saves.cpp`, `vn_render.cpp`, `vn_vm.cpp`
+
+### Phase 3 — Converge All 10 Ports
+- [ ] Migrate `LuminousMuramasa`, `LuminousProhibited`, `LuminousAgape`, `LuminousDead`, `LuminousBlack` to consume `LuminousCore`
+- [ ] Migrate `LuminousRabbit`, `LuminousRabbits`, `LuminousSong`, `LuminousMilk`
+- [ ] Replace duplicated `setup_gui.py` files with thin wrappers calling `setup_base.py` + game config
+
+### Phase 4 — Docs & CI Hygiene
+- [ ] Trim per-repo `README.md` to clear, concise developer/user guides
+- [ ] Run `pytest` / `unittest` for every compiler in GitHub Actions before building `EBOOT.PBP`
+- [ ] Keep `.desktop` metadata generated from `games/*.json` so copy-paste bugs (`Luminous Dead Setup`) cannot happen again
