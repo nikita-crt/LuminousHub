@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows-exe:
-    name: Windows (LuminousHub.exe)
+  windows-zip:
+    name: Windows (LuminousHub-Windows.zip)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,24 +25,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build LuminousHub.exe
+      - name: Build LuminousHub (onedir zip)
         shell: pwsh
         run: |
           python -m pip install --upgrade pip pillow pyinstaller certifi
           python -c "from PIL import Image; Image.open('assets/logo_120.png').convert('RGBA').save('assets/logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128)])"
-          pyinstaller --noconfirm --onefile --windowed `
+          pyinstaller --noconfirm --onedir --windowed `
             --name LuminousHub `
             --icon assets/logo.ico `
             --collect-data certifi `
             --add-data "assets/logo_120.png;." `
             luminous_hub.py
           Remove-Item assets/logo.ico -Force -ErrorAction SilentlyContinue
-          ls dist/LuminousHub.exe
+          Compress-Archive -Path dist/LuminousHub -DestinationPath dist/LuminousHub-Windows.zip -Force
+          ls -lh dist/LuminousHub-Windows.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-exe
-          path: dist/LuminousHub.exe
+          name: windows-zip
+          path: dist/LuminousHub-Windows.zip
 
   linux-appimage:
     name: Linux (LuminousHub-x86_64.AppImage)
@@ -72,7 +73,7 @@ jobs:
 
   release:
     name: Publish Release
-    needs: [windows-exe, linux-appimage]
+    needs: [windows-zip, linux-appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -80,7 +81,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: windows-exe
+          name: windows-zip
           path: release_files
 
       - uses: actions/download-artifact@v4
@@ -116,5 +117,5 @@ jobs:
           body_path: release_body.md
           generate_release_notes: false
           files: |
-            release_files/LuminousHub.exe
+            release_files/LuminousHub-Windows.zip
             release_files/LuminousHub-x86_64.AppImage

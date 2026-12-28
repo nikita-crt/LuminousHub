@@ -8,7 +8,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20CLI-informational)
 ![Language](https://img.shields.io/badge/language-Python%203-3776AB)
-![Version](https://img.shields.io/badge/version-v0.1.10-blue)
+![Version](https://img.shields.io/badge/version-v0.1.11-blue)
 ![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -25,7 +25,8 @@
 
 Grab the latest release from **[GitHub Releases](https://github.com/nikita-crt/LuminousHub/releases/latest)**:
 
-- **Windows:** `LuminousHub.exe`
+- **Windows:** `LuminousHub-Windows.zip` (extract and run `LuminousHub\LuminousHub.exe`).
+  - *Note:* If Windows Defender flags the unsigned PyInstaller executable as a false positive, you can run `python luminous_hub.py` directly from source instead.
 - **Linux:** `LuminousHub-x86_64.AppImage` (`chmod +x LuminousHub-x86_64.AppImage`)
 
 ## Features

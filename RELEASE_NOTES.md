@@ -1,17 +1,10 @@
-# Luminous Hub Release Notes
+## v0.1.11
 
-## v0.1.0
+- Switched Windows builds from PyInstaller `--onefile` to `--onedir` packaged as `LuminousHub-Windows.zip` to significantly reduce Windows Defender false positives.
+- Documented running `python luminous_hub.py` directly from source as a zero-false-positive alternative on Windows.
 
-First public release of **Luminous Hub** — all-in-one PSP `EBOOT.PBP` updater & health checker for all **6 Luminous Series** visual novels.
+---
 
-### Added
-- **Auto-detect PSP** on Windows & Linux (hardened for SD cards whose volume label is `PSP`).
-- **One-click updates** for installed `EBOOT.PBP` files across:
-  - *Luminous Rabbit* (*Yosuga no Sora*)
-  - *Luminous Rabbits* (*Haruka na Sora*)
-  - *Luminous Song* (*Saya no Uta*)
-  - *Luminous Milk* (*Milk inside a bag of milk*)
-  - *Luminous Prohibited* (*euphoria*)
-  - *Luminous Black* (*Bible Black*)
-- **Safe upgrades:** verifies the `\x00PBP` header before replacing `EBOOT.PBP` and **never touches `data/` packs or save files**.
-- **Prebuilt binaries:** `LuminousHub.exe` (Windows) and `LuminousHub-x86_64.AppImage` (Linux), plus CLI mode (`--list`, `--scan`, `--update-all`) requiring zero `tkinter`.
+## v0.1.10
+
+- Updated `YouMeAndLuminous` `min_scripts` threshold to `671` so complete installs show green in the Hub.
