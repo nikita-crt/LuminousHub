@@ -24,10 +24,11 @@ Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ code
 - [x] Clean hype/exaggerated comments in `src/mpeg_player.hpp`, `src/mpeg_player.cpp`, and `src/main.cpp`
 - [x] Extract `Screen::MoviePlayer` and `LrmvReader` from `src/main.cpp` into `src/movie_screen.{hpp,cpp}`
 - [x] Extract `ThumbCache` from `src/main.cpp` into `src/thumb_cache.{hpp,cpp}`
-- [ ] Split `src/vn_engine.cpp` into `vn_audio.cpp`, `vn_saves.cpp`, `vn_render.cpp`, `vn_vm.cpp`
+- [x] Extract save/load persistence from `src/vn_engine.cpp` into `src/vn_saves.cpp` (done across all 6 HDD repos)
+- [ ] Split remaining `src/vn_engine.cpp` (~2,420 lines) into `vn_audio.cpp`, `vn_render.cpp`, `vn_vm.cpp`
 
 ### Phase 3 — Converge All 10 Ports
-- [ ] Migrate `LuminousMuramasa`, `LuminousProhibited`, `LuminousAgape`, `LuminousDead`, `LuminousBlack` to consume `LuminousCore`
+- [x] Modularize `LuminousMuramasa`, `LuminousProhibited`, `LuminousAgape`, `LuminousDead`, and `LuminousBlack` (`movie_screen`, `thumb_cache`, `vn_saves`)
 - [ ] Migrate `LuminousRabbit`, `LuminousRabbits`, `LuminousSong`, `LuminousMilk`
 - [ ] Replace duplicated `setup_gui.py` files with thin wrappers calling `setup_base.py` + game config
 
