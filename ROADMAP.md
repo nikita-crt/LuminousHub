@@ -25,7 +25,8 @@ Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ code
 - [x] Extract `Screen::MoviePlayer` and `LrmvReader` from `src/main.cpp` into `src/movie_screen.{hpp,cpp}`
 - [x] Extract `ThumbCache` from `src/main.cpp` into `src/thumb_cache.{hpp,cpp}`
 - [x] Extract save/load persistence from `src/vn_engine.cpp` into `src/vn_saves.cpp` (done across all 6 HDD repos)
-- [ ] Split remaining `src/vn_engine.cpp` (~2,420 lines) into `vn_audio.cpp`, `vn_render.cpp`, `vn_vm.cpp`
+- [x] Extract audio & voice streaming into `src/vn_audio.cpp` + `src/vn_audio_internal.hpp` (done across all 6 HDD repos)
+- [x] Extract rendering (`render_choices`, `render_backlog`, `render_quick_bar`, `draw_styled_textbox`, `render`) into `src/vn_render.cpp` (done across all 6 HDD repos; `vn_engine.cpp` down to ~1,375 lines)
 
 ### Phase 3 — Converge All 10 Ports
 - [x] Modularize `LuminousMuramasa`, `LuminousProhibited`, `LuminousAgape`, `LuminousDead`, and `LuminousBlack` (`movie_screen`, `thumb_cache`, `vn_saves`)
