@@ -38,7 +38,7 @@ jobs:
             luminous_hub.py
           Remove-Item assets/logo.ico -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/LuminousHub -DestinationPath dist/LuminousHub-Windows.zip -Force
-          ls -lh dist/LuminousHub-Windows.zip
+          Get-Item dist/LuminousHub-Windows.zip | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
