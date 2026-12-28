@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.7"
+APP_VERSION = "0.1.8"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -36,19 +36,20 @@ class LuminousProject:
     accent: str
     min_scripts: int
     has_voices: bool
+    has_videos: bool = False
 
 
 PROJECTS: list[LuminousProject] = [
-    LuminousProject("LuminousRabbit",     "Luminous Rabbit",     "Yosuga no Sora",               "#6B9BFF", 300, True),
-    LuminousProject("LuminousRabbits",    "Luminous Rabbits",    "Haruka na Sora",               "#9EC5FF", 110, True),
-    LuminousProject("LuminousSong",       "Luminous Song",       "Saya no Uta",                  "#D06678", 55,  True),
-    LuminousProject("LuminousMilk",       "Luminous Milk",       "Milk inside a bag of milk",    "#DA6AD2", 20,  False),
-    LuminousProject("LuminousProhibited", "Luminous Prohibited", "euphoria",                     "#6BB8F2", 450, True),
-    LuminousProject("LuminousBlack",      "Luminous Black",      "Bible Black",                  "#D4A448", 11,  True),
-    LuminousProject("LuminousAgape",      "Luminous Agape",      "Maggot Baits",                 "#E4862A", 170, True),
-    LuminousProject("LuminousDead",       "Luminous Dead",       "Dead Days",                    "#56B89A", 200, True),
-    LuminousProject("YouMeAndLuminous",   "You Me and Luminous", "You and Me and Her (Totono)",  "#FF5C8A", 672, True),
-    LuminousProject("LuminousMuramasa",   "Luminous Muramasa",   "Full Metal Daemon Muramasa",   "#D93848", 883, True),
+    LuminousProject("LuminousRabbit",     "Luminous Rabbit",     "Yosuga no Sora",               "#6B9BFF", 300, True,  True),
+    LuminousProject("LuminousRabbits",    "Luminous Rabbits",    "Haruka na Sora",               "#9EC5FF", 110, True,  True),
+    LuminousProject("LuminousSong",       "Luminous Song",       "Saya no Uta",                  "#D06678", 55,  True,  False),
+    LuminousProject("LuminousMilk",       "Luminous Milk",       "Milk inside a bag of milk",    "#DA6AD2", 20,  False, False),
+    LuminousProject("LuminousProhibited", "Luminous Prohibited", "euphoria",                     "#6BB8F2", 450, True,  True),
+    LuminousProject("LuminousBlack",      "Luminous Black",      "Bible Black",                  "#D4A448", 11,  True,  False),
+    LuminousProject("LuminousAgape",      "Luminous Agape",      "Maggot Baits",                 "#E4862A", 170, True,  True),
+    LuminousProject("LuminousDead",       "Luminous Dead",       "Dead Days",                    "#56B89A", 200, True,  True),
+    LuminousProject("YouMeAndLuminous",   "You Me and Luminous", "You and Me and Her (Totono)",  "#FF5C8A", 672, True,  True),
+    LuminousProject("LuminousMuramasa",   "Luminous Muramasa",   "Full Metal Daemon Muramasa",   "#D93848", 883, True,  True),
 ]
 
 
@@ -118,6 +119,121 @@ def _read_lrpk_count(pak_path: Path) -> int:
         return 0
 
 
+def _count_movies(movies_dir: Path) -> int:
+    if not movies_dir.is_dir():
+        return 0
+    return sum(
+        1
+        for d in movies_dir.iterdir()
+        if d.is_dir() and ((d / "video.mpg").is_file() or (d / "video.lrmv").is_file())
+    )
+
+
+def _find_pc_video_sources(slug: str, search_root: Path) -> Optional[Path]:
+    """Locate the user's PC game folder containing op.ypf or dx.npk for video conversion."""
+    candidates: dict[str, list[Path]] = {
+        "LuminousProhibited": [
+            search_root / "Euphoria-00f15a8e1LO-xd" / "Euphoria",
+            search_root / "Euphoria",
+            search_root / "euphoria",
+        ],
+        "LuminousAgape": [
+            search_root / "Maggot_Baits" / "Maggot Baits",
+            search_root / "Maggot Baits",
+        ],
+        "LuminousDead": [
+            search_root / "Dead_Days" / "Dead Days",
+            search_root / "Dead Days",
+        ],
+        "YouMeAndLuminous": [
+            search_root / "You and Me and Her",
+            search_root / "Totono",
+        ],
+        "LuminousMuramasa": [
+            search_root,
+            search_root / "Muramasa",
+        ],
+    }
+    for cand in candidates.get(slug, []):
+        if slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
+            if any((cand / rel).is_file() for rel in ("pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf")):
+                return cand
+        else:
+            if (cand / "dx.npk").is_file() and (cand / "script.npk").is_file():
+                return cand
+    return None
+
+
+def _sync_game_videos_to_psp(
+    proj: LuminousProject,
+    psp_target: Path,
+    search_root: Path,
+    progress_cb: Callable[[str], None],
+) -> int:
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+
+    if not shutil.which("ffmpeg"):
+        progress_cb("ffmpeg not installed — cannot convert videos.")
+        return 0
+    pc_dir = _find_pc_video_sources(proj.slug, search_root)
+    if not pc_dir:
+        return 0
+    out_movies = psp_target / "data" / "movies"
+    stage_parent = search_root if search_root.is_dir() else None
+    tmp_root = Path(tempfile.mkdtemp(prefix="lhub_vid_", dir=str(stage_parent) if stage_parent else None))
+    try:
+        # Delegate to the project's own build_movies.py when available alongside search_root.
+        bm_path = Path("/mnt/BIG_GAMES") / proj.slug / "tools" / "build_movies.py"
+        if bm_path.is_file():
+            progress_cb(f"Converting {proj.title} video(s) -> PSP MPEG-1...")
+            subprocess.run(
+                [sys.executable, str(bm_path), "--game", proj.slug, "--game-dir", str(pc_dir), "--out", str(tmp_root)],
+                check=False,
+            )
+        elif proj.slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
+            op_src = next(
+                (pc_dir / rel for rel in ("pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf") if (pc_dir / rel).is_file()),
+                None,
+            )
+            if op_src:
+                odir = tmp_root / "opening"
+                odir.mkdir(parents=True, exist_ok=True)
+                progress_cb(f"Converting {proj.title} opening -> PSP MPEG-1...")
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-v", "error", "-i", str(op_src),
+                        "-vf", "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,fps=24",
+                        "-an", "-c:v", "mpeg1video", "-b:v", "500k", "-maxrate", "650k", "-bufsize", "1835k",
+                        "-bf", "0", "-g", "48", "-pix_fmt", "yuv420p", "-f", "mpeg", str(odir / "video.mpg"),
+                    ],
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-v", "error", "-i", str(op_src),
+                        "-vn", "-ar", "44100", "-ac", "2", "-c:a", "libvorbis", "-q:a", "3",
+                        "-f", "ogg", str(odir / "audio.ogg"),
+                    ],
+                    check=False,
+                )
+                (odir / "meta.txt").write_text("fps=24\nframes=0\nformat=mpeg1\n", encoding="utf-8")
+
+        copied = 0
+        for item in sorted(tmp_root.rglob("*")):
+            if item.is_file():
+                rel = item.relative_to(tmp_root)
+                dst = out_movies / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, dst)
+                copied += 1
+        return _count_movies(out_movies) if copied else 0
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+
 def scan_project(psp_game_dir: Path, proj: LuminousProject) -> dict:
     target = psp_game_dir / proj.slug
     eboot = target / "EBOOT.PBP"
@@ -125,6 +241,7 @@ def scan_project(psp_game_dir: Path, proj: LuminousProject) -> dict:
     scripts_dir = data / "scripts"
     sc_count = sum(1 for p in scripts_dir.iterdir() if p.is_file() and p.suffix.lower() == ".lrvn") if scripts_dir.is_dir() else 0
     voices = _read_lrpk_count(data / "voice.pak") if proj.has_voices else 0
+    movies = _count_movies(data / "movies") if proj.has_videos else 0
     installed = target.is_dir() and (eboot.is_file() or sc_count > 0)
     eboot_bytes = eboot.stat().st_size if eboot.is_file() else 0
     return {
@@ -137,6 +254,7 @@ def scan_project(psp_game_dir: Path, proj: LuminousProject) -> dict:
         "scripts": sc_count,
         "data_ok": sc_count >= proj.min_scripts,
         "voices": voices,
+        "movies": movies,
     }
 
 
@@ -257,6 +375,8 @@ def launch_gui() -> int:
               command=lambda: _check_releases()).pack(side="left", padx=8)
     tk.Button(btn_row, text="Update All Installed", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
               command=lambda: _update_all()).pack(side="right")
+    tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", relief="flat", padx=14, pady=6,
+              command=lambda: _update_and_add_videos()).pack(side="right", padx=(0, 8))
 
     def _detect():
         roots = detect_psp_roots()
@@ -310,6 +430,8 @@ def launch_gui() -> int:
                 found += 1
                 eb = f"EBOOT {st['eboot_mb']:.2f} MB" if st["eboot_ok"] else "EBOOT MISSING"
                 dt = f"{st['scripts']} scenes" + (f" · {st['voices']:,} voices" if st["voices"] else "")
+                if proj.has_videos:
+                    dt += f" · {st['movies']} video(s)" if st["movies"] else " · No video"
                 w["local"].configure(text=f"Installed  ·  {eb}  ·  {dt}", fg=MINT if st["data_ok"] and st["eboot_ok"] else GOLD)
             else:
                 w["local"].configure(text="Not installed on this PSP", fg=MUTED)
@@ -453,6 +575,46 @@ def launch_gui() -> int:
                                                lambda m: root.after(0, lambda msg=m: status_var.set(msg)))
                     updated += 1
             root.after(0, lambda: (_scan(), messagebox.showinfo("Luminous Hub", f"Updated {updated} installed EBOOT.PBP file(s)!")))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_and_add_videos():
+        raw = psp_var.get().strip()
+        if not raw:
+            messagebox.showwarning("Luminous Hub", "Connect your PSP or select your PSP/GAME folder first.")
+            return
+        default_root = Path("/mnt/BIG_GAMES/YosugaNoSoraPSP-work")
+        search_root = default_root if default_root.is_dir() else Path(filedialog.askdirectory(title="Select Folder Containing Your PC Game Copies") or "")
+        if not str(search_root) or not search_root.is_dir():
+            return
+        gdir = resolve_psp_game_dir(Path(raw))
+
+        def work():
+            updated = 0
+            vid_games = 0
+            for proj in PROJECTS:
+                st = scan_project(gdir, proj)
+                if not st["installed"]:
+                    continue
+                info = release_cache.get(proj.slug)
+                if info and info.get("eboot_url"):
+                    download_and_install_eboot(st["target"], info["eboot_url"],
+                                               lambda m: root.after(0, lambda msg=m: status_var.set(msg)))
+                    updated += 1
+                if proj.has_videos and proj.slug not in ("LuminousRabbit", "LuminousRabbits") and st["movies"] == 0:
+                    nv = _sync_game_videos_to_psp(
+                        proj, st["target"], search_root,
+                        lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
+                    )
+                    if nv > 0:
+                        vid_games += 1
+            root.after(0, lambda: (
+                _scan(),
+                messagebox.showinfo(
+                    "Luminous Hub",
+                    f"Done!\nUpdated EBOOTs: {updated}\nAdded PSP MPEG-1 videos to {vid_games} game(s).",
+                ),
+            ))
+
         threading.Thread(target=work, daemon=True).start()
 
     root.mainloop()
