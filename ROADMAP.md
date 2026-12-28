@@ -33,9 +33,9 @@ Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ code
 ### Phase 3 — Converge All 10 Ports
 - [x] Modularize `LuminousMuramasa`, `LuminousProhibited`, `LuminousAgape`, `LuminousDead`, and `LuminousBlack` (`movie_screen`, `thumb_cache`, `vn_saves`)
 - [x] Migrate `LuminousRabbit`, `LuminousRabbits`, `LuminousSong`, `LuminousMilk` (`src/vn_render.cpp`, `src/vn_vm.cpp`, compiler unit tests, and CI `tests` job)
-- [ ] Replace duplicated `setup_gui.py` files with thin wrappers calling `setup_base.py` + game config
+- [x] Vendor shared `tools/setup_base.py` into all 10 repos and wire `setup_gui.py` + PyInstaller (`build.yml` / `build.sh`) to import from it
 
 ### Phase 4 — Docs & CI Hygiene
 - [x] Trim per-repo `README.md` to clear, concise developer/user guides (all 6 HDD repos already 74–82 lines)
 - [x] Run `unittest` for every compiler in GitHub Actions before/alongside building `EBOOT.PBP`, Windows, and Linux (`tests` job + `src/vn_vm.cpp` wired into `build.yml` and `packaging/appimage/build.sh` across all 6 HDD repos)
-- [ ] Keep `.desktop` metadata generated from `games/*.json` so copy-paste bugs (`Luminous Dead Setup`) cannot happen again
+- [x] Keep `.desktop` metadata generated from `game.json` (`LuminousCore/games/*.json`) via `tools/gen_desktop.py` so copy-paste bugs (`Luminous Dead Setup`) cannot happen again
