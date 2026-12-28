@@ -36,6 +36,6 @@ Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ code
 - [ ] Replace duplicated `setup_gui.py` files with thin wrappers calling `setup_base.py` + game config
 
 ### Phase 4 — Docs & CI Hygiene
-- [ ] Trim per-repo `README.md` to clear, concise developer/user guides
-- [ ] Run `pytest` / `unittest` for every compiler in GitHub Actions before building `EBOOT.PBP`
+- [x] Trim per-repo `README.md` to clear, concise developer/user guides (all 6 HDD repos already 74–82 lines)
+- [x] Run `unittest` for every compiler in GitHub Actions before/alongside building `EBOOT.PBP`, Windows, and Linux (`tests` job + `src/vn_vm.cpp` wired into `build.yml` and `packaging/appimage/build.sh` across all 6 HDD repos)
 - [ ] Keep `.desktop` metadata generated from `games/*.json` so copy-paste bugs (`Luminous Dead Setup`) cannot happen again
