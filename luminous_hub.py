@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.8"
+APP_VERSION = "0.1.9"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -187,13 +187,16 @@ def _sync_game_videos_to_psp(
     try:
         # Delegate to the project's own build_movies.py when available alongside search_root.
         bm_path = Path("/mnt/BIG_GAMES") / proj.slug / "tools" / "build_movies.py"
-        if bm_path.is_file():
+        py_exe = shutil.which("python3") or shutil.which("python") or ("" if getattr(sys, "frozen", False) else sys.executable)
+        ran_bm = False
+        if bm_path.is_file() and py_exe:
             progress_cb(f"Converting {proj.title} video(s) -> PSP MPEG-1...")
-            subprocess.run(
-                [sys.executable, str(bm_path), "--game", proj.slug, "--game-dir", str(pc_dir), "--out", str(tmp_root)],
+            res = subprocess.run(
+                [py_exe, str(bm_path), "--game", proj.slug, "--game-dir", str(pc_dir), "--out", str(tmp_root)],
                 check=False,
             )
-        elif proj.slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
+            ran_bm = res.returncode == 0
+        if not ran_bm and proj.slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
             op_src = next(
                 (pc_dir / rel for rel in ("pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf") if (pc_dir / rel).is_file()),
                 None,
