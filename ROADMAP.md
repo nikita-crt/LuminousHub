@@ -27,6 +27,8 @@ Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ code
 - [x] Extract save/load persistence from `src/vn_engine.cpp` into `src/vn_saves.cpp` (done across all 6 HDD repos)
 - [x] Extract audio & voice streaming into `src/vn_audio.cpp` + `src/vn_audio_internal.hpp` (done across all 6 HDD repos)
 - [x] Extract rendering (`render_choices`, `render_backlog`, `render_quick_bar`, `draw_styled_textbox`, `render`) into `src/vn_render.cpp` (done across all 6 HDD repos; `vn_engine.cpp` down to ~1,375 lines)
+- [x] Extract VM execution & scenario loading (`str`, `resolve_scenario_name`, `eval_condition`, `load_scenario`, `start`, `run_until_pause`, `move_choice`, backlog controls, `advance`, `step_scenario`) into `src/vn_vm.cpp` (done across all 6 HDD repos; `vn_engine.cpp` now 988–999 lines)
+- [x] Add compiler unit tests for YU-RIS (`tests/test_ystb_compile.py` in `LuminousProhibited`, `LuminousAgape`, `LuminousDead`) and ActiveSoft (`tests/test_hgo_compile.py` in `LuminousBlack`) — 24/24 tests passing across all 6 HDD repos
 
 ### Phase 3 — Converge All 10 Ports
 - [x] Modularize `LuminousMuramasa`, `LuminousProhibited`, `LuminousAgape`, `LuminousDead`, and `LuminousBlack` (`movie_screen`, `thumb_cache`, `vn_saves`)
