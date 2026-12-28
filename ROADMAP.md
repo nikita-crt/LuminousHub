@@ -13,7 +13,7 @@ Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ code
 ## Phases
 
 ### Phase 1 — Shared Core (`LuminousCore`)
-- [x] Create `/mnt/BIG_GAMES/LuminousCore` on HDD
+- [x] Create `/mnt/BIG_GAMES/LuminousCore` on HDD and publish to `github.com/nikita-crt/LuminousCore`
 - [x] Define per-game metadata in `games/*.json` (slug, title, engine, colors, movie sources, script thresholds)
 - [x] Extract shared Python launcher helpers into `setup_base.py` (PSP detection, HDD staging, self-updater, MPEG-1 video conversion)
 - [x] Move canonical `mpeg_player.hpp`, `mpeg_player.cpp`, and `pl_mpeg.h` into `core/`
@@ -32,7 +32,7 @@ Goal: turn 10 near-duplicate repos into a small, readable, maintainable C++ code
 
 ### Phase 3 — Converge All 10 Ports
 - [x] Modularize `LuminousMuramasa`, `LuminousProhibited`, `LuminousAgape`, `LuminousDead`, and `LuminousBlack` (`movie_screen`, `thumb_cache`, `vn_saves`)
-- [ ] Migrate `LuminousRabbit`, `LuminousRabbits`, `LuminousSong`, `LuminousMilk`
+- [x] Migrate `LuminousRabbit`, `LuminousRabbits`, `LuminousSong`, `LuminousMilk` (`src/vn_render.cpp`, `src/vn_vm.cpp`, compiler unit tests, and CI `tests` job)
 - [ ] Replace duplicated `setup_gui.py` files with thin wrappers calling `setup_base.py` + game config
 
 ### Phase 4 — Docs & CI Hygiene
