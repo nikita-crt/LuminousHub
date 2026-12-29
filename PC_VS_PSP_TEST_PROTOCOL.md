@@ -77,7 +77,7 @@ SDL_AUDIODRIVER=dummy DISPLAY=:99 taskset -c 0 ./port_linux
 | **Detalles visuales** | Modo **NVL** (arriba, acumulación de párrafos, viñeta suave) vs **ADV** (abajo), caja `Original` (feathering/degradado/bordes/opacidad), **indicador de avance auténtico** (nunca dejar el cursor heredado de otro port), nombre de speaker (flotante vs pestaña/oculto), tipografía, **em-dash (`—`)** en vez de `--`, y limpieza de marcadores de control (`§`). |
 | **Versión y HUD** | `kVersion` sincronizado con el último tag; `show_quick_bar` / `show_status_pill` / mini-iconos de voz y estado sin solaparse. |
 | **Screen effects BIEN** | Compilados desde el script/bytecode **real** (cero hardcode por escena). Probar **inicio, duración y fin exacto** de: fades/crossfades (¿se oculta la caja durante `bg_fade_active_ || trans_active_`?), **`OP_SHAKE`**, **`OP_ZOOM`**, **`OP_CAMERA` (paneos con margen sin bordes negros)**, **`OP_FLASH`**, **`OP_FX` (CRT/filtros)** y **`OP_TRANSITION`**. |
-| **Flujo y rendimiento (1 núcleo)** | Prólogo correcto, orden de escenas, fluidez al pulsar `X` (detectar decodes `OP_CG` repetidos), cero `SIGABRT`/crashes al iniciar. |
+| **Flujo y rendimiento (1 núcleo)** | Prólogo correcto, orden de escenas, fluidez al pulsar `X` (detectar decodes `OP_CG` repetidos), cero `SIGABRT`/crashes al iniciar. Para profiling profundo usar [PERF_OPTIMIZATION_PROTOCOL.md](PERF_OPTIMIZATION_PROTOCOL.md). |
 
 ---
 

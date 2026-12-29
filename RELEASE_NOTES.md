@@ -1,3 +1,11 @@
+## v0.1.26
+
+- Added **`PERF_OPTIMIZATION_PROTOCOL.md`** — reusable performance, latency, memory, and prologue-integrity profiling protocol for all Luminous PSP ports (with `LuminousClown` prioritized first).
+- Cross-linked `PERF_OPTIMIZATION_PROTOCOL.md` from `PC_VS_PSP_TEST_PROTOCOL.md`.
+- Synced `APP_VERSION` to **`0.1.26`**.
+
+---
+
 ## v0.1.25
 
 - Synced bundled `tools/totono/sq_compile.py` with **`YouMeAndLuminous v0.3.11`** (decoupled `crt_on`/`crt_off` vs `retro_on`/`retro_off`, continuous `Scale` zoom chaining with `-1` sentinel, and real `MoveCameraN2` argument parsing).
