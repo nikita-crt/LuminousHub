@@ -1,3 +1,12 @@
+## v0.1.20
+
+- Added **`Luminous Clown` (*Gore Screaming Show*)** as game **#11** in **Luminous Hub**.
+- Added official **`NEW_PORT_PROTOCOL.md`** checklist for future Luminous Series ports.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v0.1.19
 
 - **CRITICAL FIX for `Rebuild Scripts` (`Totono` & `Muramasa`):** fixed a path-matching bug in `--scripts-only` where `elif "/ev/" in norm or "/cg/" in norm:` swallowed every `media/cg/st/` and `media/cg/bu/` character sprite into `known_cgs`, leaving `known_sts` empty and stripping **all `OP_CHAR` sprites** from rebuilt scripts. Run **`Rebuild Scripts`** once after updating to restore all character sprites in both games!

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.19"
+APP_VERSION = "0.1.20"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -50,6 +50,7 @@ PROJECTS: list[LuminousProject] = [
     LuminousProject("LuminousDead",       "Luminous Dead",       "Dead Days",                    "#56B89A", 200, True,  True),
     LuminousProject("YouMeAndLuminous",   "You Me and Luminous", "You and Me and Her (Totono)",  "#FF5C8A", 671, True,  True),
     LuminousProject("LuminousMuramasa",   "Luminous Muramasa",   "Full Metal Daemon Muramasa",   "#D93848", 883, True,  True),
+    LuminousProject("LuminousClown",      "Luminous Clown",      "Gore Screaming Show",          "#CC3044", 15,  True,  False),
 ]
 
 
