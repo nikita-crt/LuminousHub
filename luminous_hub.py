@@ -16,6 +16,7 @@ import os
 import ssl
 import string
 import struct
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.23"
+APP_VERSION = "0.1.24"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 

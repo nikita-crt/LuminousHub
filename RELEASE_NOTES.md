@@ -1,3 +1,12 @@
+## v0.1.24
+
+- **Critical fix:** added missing `import sys` in `luminous_hub.py` that caused **`Rebuild Scripts`** to crash with `NameError: name 'sys' is not defined`.
+- Synced `APP_VERSION` to **`0.1.24`**.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v0.1.23
 
 - Fixed `_rebuild_dead_tips_and_scripts()` to also exclude **`cg/tip/xxx*`** transparent eyelid masks (matching `LuminousDead v0.1.21`).
