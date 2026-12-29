@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.17"
+APP_VERSION = "0.1.18"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -158,8 +158,17 @@ def _find_pc_video_sources(slug: str, search_root: Path) -> Optional[Path]:
             search_root / "Muramasa",
             search_root,
         ],
+        "LuminousBlack": [
+            search_root / "09_Bible_Black" / "Bible-Black-The-Game_Win_EN-JA_ISO-Version",
+            search_root / "09_Bible_Black" / "Bible-Black-The-Game_Win_EN-JA_ISO-Version" / "BBLACK",
+            search_root / "09_Bible_Black",
+            search_root / "BBLACK",
+        ],
     }
     for cand in candidates.get(slug, []):
+        if slug == "LuminousBlack":
+            if (cand / "A98SYS.PAK").is_file() or (cand / "BBLACK" / "A98SYS.PAK").is_file():
+                return cand
         if slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
             if any((cand / rel).is_file() for rel in ("pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf")):
                 return cand
@@ -321,6 +330,63 @@ def _rebuild_dead_tips_and_scripts(
         sys.path[:] = old_path
 
 
+def _rebuild_black_chars_and_scripts(
+    psp_target: Path,
+    pc_dir: Path,
+    progress_cb: Callable[[str], None],
+) -> bool:
+    """Extract missing K*.EDT character sprites -> data/char/ and recompile bb01..bb11.lrvn."""
+    gdir = pc_dir
+    if not (gdir / "A98SYS.PAK").is_file() and (gdir / "BBLACK" / "A98SYS.PAK").is_file():
+        gdir = gdir / "BBLACK"
+    if not (gdir / "A98SYS.PAK").is_file():
+        return False
+
+    tools_dir = _find_bundled_tools_dir("black")
+    if not tools_dir:
+        return False
+
+    old_path = list(sys.path)
+    for stale in ("a98_extract", "edt_decode", "hgo_compile", "pack_pak", "build_black_data"):
+        sys.modules.pop(stale, None)
+    try:
+        import importlib
+        sys.path.insert(0, str(tools_dir))
+        a98_extract = importlib.import_module("a98_extract")
+        hgo_compile = importlib.import_module("hgo_compile")
+        build_black_data = importlib.import_module("build_black_data")
+
+        out_data = psp_target / "data"
+        out_bg = out_data / "bg"
+        out_char = out_data / "char"
+        out_bgm = out_data / "bgm"
+        out_se = out_data / "se"
+        out_scripts = out_data / "scripts"
+        out_char.mkdir(parents=True, exist_ok=True)
+        out_scripts.mkdir(parents=True, exist_ok=True)
+
+        progress_cb("Reading Bible Black A98SYS.PAK...")
+        sys_pak = a98_extract.read_all(gdir / "A98SYS.PAK")
+        _ref_bgs, ref_voices = build_black_data.scan_refs(sys_pak)
+        pic_raw = sys_pak.get("PIC.HGO") or sys_pak.get("pic.hgo") or b""
+        pic_map = hgo_compile.parse_pic_map(pic_raw) if pic_raw else {}
+
+        progress_cb("Extracting K*.EDT character sprites -> data/char/...")
+        n_ch, valid_chars = build_black_data.build_chars(sys_pak, out_char, 4)
+
+        valid_bgs = {p.stem.lower() for p in out_bg.glob("*.png")} if out_bg.is_dir() else set()
+        valid_bgms = {p.stem.lower() for p in out_bgm.glob("*.ogg")} if out_bgm.is_dir() else set()
+        valid_ses = {p.stem.lower() for p in out_se.glob("*.ogg")} if out_se.is_dir() else set()
+
+        progress_cb(f"Extracted {n_ch} sprites — recompiling Bible Black scripts...")
+        build_black_data.build_scripts(
+            sys_pak, out_scripts, valid_bgs, valid_ses, valid_bgms, ref_voices, valid_chars, pic_map
+        )
+        return True
+    finally:
+        sys.path[:] = old_path
+
+
 def _rebuild_scripts_to_psp(
     proj: LuminousProject,
     psp_target: Path,
@@ -330,6 +396,8 @@ def _rebuild_scripts_to_psp(
     """Recompile only data/scripts/*.lrvn in-process using bundled compilers (zero external Python needed)."""
     if proj.slug == "LuminousDead":
         return _rebuild_dead_tips_and_scripts(psp_target, pc_dir, progress_cb)
+    if proj.slug == "LuminousBlack":
+        return _rebuild_black_chars_and_scripts(psp_target, pc_dir, progress_cb)
     import importlib
     import shutil
     import tempfile
@@ -843,7 +911,7 @@ def launch_gui() -> int:
 
         targets: list[tuple[LuminousProject, dict, Path]] = []
         for proj in PROJECTS:
-            if proj.slug not in ("YouMeAndLuminous", "LuminousMuramasa", "LuminousDead"):
+            if proj.slug not in ("YouMeAndLuminous", "LuminousMuramasa", "LuminousDead", "LuminousBlack"):
                 continue
             st = scan_project(gdir, proj)
             if not st["installed"]:
@@ -856,7 +924,12 @@ def launch_gui() -> int:
                 if not picked:
                     continue
                 cand = Path(picked)
-                if proj.slug == "LuminousDead":
+                if proj.slug == "LuminousBlack":
+                    ok = (cand / "A98SYS.PAK").is_file() or (cand / "BBLACK" / "A98SYS.PAK").is_file()
+                    if not ok:
+                        messagebox.showwarning("Luminous Hub", f"Could not find A98SYS.PAK in:\n{cand}\n\nSkipping {proj.title}.")
+                        continue
+                elif proj.slug == "LuminousDead":
                     ok = (cand / "pac" / "bn.ypf").is_file() or (cand / "bn.ypf").is_file()
                     if not ok:
                         messagebox.showwarning("Luminous Hub", f"Could not find bn.ypf in:\n{cand}\n\nSkipping {proj.title}.")
@@ -871,7 +944,7 @@ def launch_gui() -> int:
             targets.append((proj, st, pc_dir))
 
         if not targets:
-            messagebox.showinfo("Luminous Hub", "No installed Totono / Muramasa / Dead Days games selected.")
+            messagebox.showinfo("Luminous Hub", "No installed Totono / Muramasa / Dead Days / Bible Black games selected.")
             return
 
         def work():

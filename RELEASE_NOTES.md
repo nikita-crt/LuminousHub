@@ -1,3 +1,11 @@
+## v0.1.18
+
+- Extended **`Rebuild Scripts`** to support **`LuminousBlack` (`Bible Black`)** standalone on Windows and Linux (bundled `tools/black/`): extracts all `93` cropped RGBA `K*.EDT` character sprites into `data/char/` and recompiles `bb01..bb11.lrvn` with `560 OP_CHAR` calls directly onto the connected PSP.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v0.1.17
 
 - Fixed **`Update Hub`** on Windows to **self-update in place** from `LuminousHub-Windows.zip` and restart automatically — no longer opens GitHub in the browser.

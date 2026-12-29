@@ -26,6 +26,7 @@ PY="${PYTHON:-python3}"
   --add-data "$ROOT/tools/totono:tools/totono" \
   --add-data "$ROOT/tools/muramasa:tools/muramasa" \
   --add-data "$ROOT/tools/dead:tools/dead" \
+  --add-data "$ROOT/tools/black:tools/black" \
   "$ROOT/luminous_hub.py"
 
 mv "$SETUP_STAGE/dist/LuminousHub" "$APPDIR/usr/lib/hub"
