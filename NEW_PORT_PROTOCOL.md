@@ -86,3 +86,12 @@ Checklist paso a paso basado en todo lo aprendido en los primeros **11 proyectos
 - [ ] Commitear estrictamente como `nikita-crt <259492821+nikita-crt@users.noreply.github.com>`.
 - [ ] **SIEMPRE actualizar `RELEASE_NOTES.md` con la sección exacta `## vX.Y.Z` *ANTES* de crear y pushear el tag git** (si no, GitHub Actions publica un release sin Markdown).
 - [ ] Verificar que **GitHub Actions** termine en verde (`completed | success`) para PSP, Linux AppImage y Windows `.zip`.
+
+---
+
+## 7. Validación obligatoria: Protocolo PC vs PSP
+- [ ] **Al terminar el port**, continuar **siempre** con [`PC_VS_PSP_TEST_PROTOCOL.md`](./PC_VS_PSP_TEST_PROTOCOL.md):
+  - Correr el juego original de PC bajo **Proton** (`GE-Proton10-34`) en `Xvfb` headless.
+  - Correr el build nativo `480×272` del port atado a **1 solo núcleo** (`taskset -c 0`).
+  - Generar el **reporte final con screenshots cara a cara** y el **análisis de diferencias** (coincidencias exactas, visuales, funcionales/faltantes y siguientes pasos).
+  - Confirmar **0 procesos colgados** (`Xvfb` / `wine` / `proton`) y temporales limpios.
