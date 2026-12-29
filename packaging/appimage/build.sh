@@ -21,7 +21,10 @@ PY="${PYTHON:-python3}"
   --workpath "$SETUP_STAGE/build" \
   --specpath "$SETUP_STAGE" \
   --collect-data certifi \
+  --collect-all cryptography \
   --add-data "$ROOT/assets/logo_120.png:." \
+  --add-data "$ROOT/tools/totono:tools/totono" \
+  --add-data "$ROOT/tools/muramasa:tools/muramasa" \
   "$ROOT/luminous_hub.py"
 
 mv "$SETUP_STAGE/dist/LuminousHub" "$APPDIR/usr/lib/hub"

@@ -28,13 +28,16 @@ jobs:
       - name: Build LuminousHub (onedir zip)
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip pillow pyinstaller certifi
+          python -m pip install --upgrade pip pillow pyinstaller certifi cryptography
           python -c "from PIL import Image; Image.open('assets/logo_120.png').convert('RGBA').save('assets/logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128)])"
           pyinstaller --noconfirm --onedir --windowed `
             --name LuminousHub `
             --icon assets/logo.ico `
             --collect-data certifi `
+            --collect-all cryptography `
             --add-data "assets/logo_120.png;." `
+            --add-data "tools/totono;tools/totono" `
+            --add-data "tools/muramasa;tools/muramasa" `
             luminous_hub.py
           Remove-Item assets/logo.ico -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/LuminousHub -DestinationPath dist/LuminousHub-Windows.zip -Force
@@ -55,7 +58,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl file libglib2.0-0 python3 python3-pip python3-tk
-          python3 -m pip install --upgrade pip pillow pyinstaller certifi
+          python3 -m pip install --upgrade pip pillow pyinstaller certifi cryptography
 
       - name: Build LuminousHub-x86_64.AppImage
         run: |

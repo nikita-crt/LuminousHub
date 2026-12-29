@@ -1,3 +1,11 @@
+## v0.1.15
+
+- **`Rebuild Scripts` now works 100% standalone on Windows and Linux** — no Python install, no Git repos, and no Linux paths required.
+- Bundled the pure-Python Totono and Muramasa script compilers (`tools/totono`, `tools/muramasa`) + `cryptography` directly inside the Hub and run them in-process.
+- When your PC game folder isn't auto-detected (e.g., on Windows), the Hub now asks you to pick the folder containing `script.npk` directly.
+
+---
+
 ## v0.1.14
 
 - Fixed PC game folder auto-detection inside `/mnt/BIG_GAMES/Dev/Luminous/Contenido/` (`10_You_and_Me_and_Her/You and Me and Her`, `02_Muramasa/Juego_Instalado`, `03_Dead_Days`, `04_Maggot_Baits`, `05_Euphoria`) so **`Rebuild Scripts`** and **`Update & Add Videos`** find every installed game automatically.
