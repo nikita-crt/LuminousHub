@@ -1,3 +1,13 @@
+## v0.1.28
+
+- Integrated lessons learned from the **`YouMeAndLuminous v0.3.15`** FX parity overhaul into **`PC_VS_PSP_TEST_PROTOCOL.md`** and **`PERF_OPTIMIZATION_PROTOCOL.md`**:
+  - Nitroplus `Mware` / Proton recipe (`cd` to game dir, `PROTON_NO_ESYNC/FSYNC/NTSYNC=1`, `PROTON_USE_WINED3D=1`), `xdotool --delay 40..60`, helper bytecode auditing, unit/argument-order checks, and real call-count triage.
+  - Overlay layer stack (`Delete`/`FadeDelete` + wildcards), persistent `SP` vs `EX` veil lifecycle, chained transition clocks, decoupled filters, and `X` input completing active transitions without skipping unread dialogue.
+  - PSP GPU-cached 1–2 draw-call FX patterns (`mosaic` `30×17`, `circle` `60×34`, `1×28` / `28×1` feathering, lazy pre-baked `OVERLAY` CRT textures), dynamic overscan math, `--scripts-only` FX asset extraction, `/proc/$PID/status` RSS fallback, and CI/real-PSP VRAM verification checklist.
+- Synced `APP_VERSION` to **`0.1.28`**.
+
+---
+
 ## v0.1.27
 
 - Synced bundled **`tools/totono/sq_compile.py`** and **`tools/totono/build_totono_data.py`** with **`YouMeAndLuminous v0.3.15`** (full PC FX parity: permille `Scale`, direct PSP-pixel `Move` across all CG/effect layers, `FadeDelete`/`Delete` overlay stack pop, persistent `CreateColorSP`/`EX` + `Fade` screen veil, `GameFilterTes` 8-mode `"Now Loading..."` + CRT + mosaic wipe, `MetaScene*` CRT eyelid transitions, `WorldReCreate*` 4th-wall glitch/negative flash, and fixed `Shake`/`BGPlainShake`).

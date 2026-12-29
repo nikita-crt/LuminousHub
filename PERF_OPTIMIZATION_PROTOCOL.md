@@ -55,7 +55,7 @@ Medir con instrumentación ligera (log temporal `perf.log`, **nunca** commitearl
    - `t_text_wrap_ms` (`wrap_px` y rasterización TTF)
    - `t_audio_ms` (`play_bgm` / `play_se` / `play_voice`)
    - `t_render_ms` (`render()` total, incluyendo overlays CRT/gradientes/halos)
-3. **Estadísticas obligatorias:** reportar `p50`, `p95`, `p99`, `max`, cantidad de `IMG_Load` por minuto y `max RSS` (`/usr/bin/time -v`).
+3. **Estadísticas obligatorias:** reportar `p50`, `p95`, `p99`, `max`, cantidad de `IMG_Load` por minuto y `max RSS` (`/usr/bin/time -v`, o en sistemas sin `time`, leer `/proc/$PID/status` → `VmHWM`/`VmRSS` y `ps`).
 
 ---
 
@@ -65,7 +65,9 @@ Medir con instrumentación ligera (log temporal `perf.log`, **nunca** commitearl
 |---|---|---|
 | **Tirón de 100–300 ms cada que pulsas `X`** | `OP_BG`/`OP_CG` repetido recarga el PNG desde disco | Early-return en `set_bg()` / `set_char()` si el stem ya está activo; no re-emitir BGs idénticos en el compilador |
 | **Tirón al aparecer un personaje** | Escaneo CPU de `bottom_pad` en superficie completa en cada `set_char()` | Cachear `bottom_pad` por stem (o precomputar), no re-escanear al restaurar el mismo sprite |
-| **Caída a 15–25 fps con caja de texto o efectos** | Loops `SDL_RenderDrawLine`/`ui_fill` por fila (feathering, halos, scanlines CRT) o `TTF_RenderUTF8_Blended` cada frame | Cachear textura de texto/línea en `SoftText`; reducir capas de halo o cachear gradiente en textura |
+| **Caída a 15–25 fps con caja de texto o efectos** | Loops `SDL_RenderDrawLine`/`ui_fill` por fila (feathering, halos, scanlines CRT, mosaic de 500+ rects) o `TTF_RenderUTF8_Blended` cada frame | Cachear texturas GPU de **1–2 draw calls**: `mosaic` (`30×17` `STREAMING` nearest-neighbor = `1` draw call), `circle` iris (`60×34` `STREAMING`), feather/gradientes (`1×28` / `28×1`), y CRT pre-horneado desde el asset real (`480×272` RGBA con carga *lazy* y `release_vram()`) |
+| **Bordes negros al hacer paneo/shake de cámara** | Overscan insuficiente o doble división de coordenadas entre compilador y motor | Definir una sola unidad en el opcode (`px PSP`), quitar divisiones heredadas en `set_camera()`, y aplicar overscan matemático dinámico: `req_zoom = 1.02 + 2 * |d| / dim` |
+| **Falta de VRAM en escenas con efectos grandes** | Texturas FX `480×272` (`~510 KB` c/u sin comprimir) siempre residentes junto a CG + 2 sprites + fuente | Carga *lazy* (`ensure_fx_textures()`), liberación explícita en `release_vram()` y `~VnEngine()`, y verificar pico de VRAM en PSP real |
 | **Pausa breve al cambiar de línea con voz** | Abrir/decodificar Ogg Vorbis o seek lento en `voice.pak` | Mantener el descriptor de `PakArchive` abierto (índice en RAM); no reabrir `voice.pak` en cada línea |
 | **Prólogo incompleto / faltan escenas o FX** | El compilador salta funciones/subrutinas del prólogo o ignora comandos de FX/cámara | Auditar `order.txt` y el script inicial en PC; mapear comandos reales a opcodes (`OP_BG`, `OP_CHAR`, `OP_FLASH`, `OP_CAMERA`, `OP_SHAKE`, `OP_ZOOM`, `OP_TRANSITION`) |
 | **Micro-tirones cada N líneas** | `save_progress()` / escritura a `save.dat` o `read_hashes` en disco síncrona | Guardar solo en puntos seguros (cambio de escena / menú / cada 25–50 líneas), no en cada `X` |
@@ -79,7 +81,7 @@ Cada sesión de optimización debe cerrar con un reporte breve con:
 1. **Tabla Antes vs Después** (`p50`, `p95`, `max` al pulsar `X`, `IMG_Load`/escena, `RSS MB`, fps en efectos).
 2. **Lista de fixes reales aplicados** (archivos y commits exactos, cero hardcodes por escena).
 3. **Estado del prólogo** (escenas/FX presentes vs faltantes respecto a PC).
-4. **Verificación final:** compilación limpia con `0` warnings, `kVersion == APP_VERSION == README badge == git tag`, `RELEASE_NOTES.md` actualizado **antes** del tag, y limpieza de `/mnt/BIG_GAMES/Dev/_tmp/<juego>_perf/`.
+4. **Verificación final:** compilación limpia con `0` warnings, `kVersion == APP_VERSION == README badge == git tag`, `RELEASE_NOTES.md` actualizado **antes** del tag, build real de PSP (`EBOOT.PBP`) comprobado en CI/hardware cuando no haya `psp-g++` local, y limpieza de `/mnt/BIG_GAMES/Dev/_tmp/<juego>_perf/`.
 
 ---
 

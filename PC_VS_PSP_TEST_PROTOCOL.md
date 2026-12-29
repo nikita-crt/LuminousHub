@@ -47,6 +47,10 @@ DISPLAY=:96 \
 - Recortar capturas al área exacta del juego (`import -window root -crop "${W}x${H}+${X}+${Y}" +repage`).
 - Si un motor DirectDraw antiguo da pantalla negra con `wined3d`, usar `Direct3D\renderer=gdi` + `WINEDLLOVERRIDES="ddraw=b"`.
 - **Si un `.exe` falla o crashea en Proton/Wine:** antes de darlo por bloqueado, **buscar en la web** la mejor manera de correrlo en Linux (versiones de Proton/Wine, `winetricks`, overrides DLL, locales, flags de motor o parches problemáticos) y probarlo en un prefix temporal aislado.
+- **Receta verificada para Nitroplus `Mware` (`You and Me and Her / Totono`):**
+  - Hacer **`cd` a la carpeta real del juego** antes de invocar `proton run "./totono_en.exe"` (si no, `Mware.dll` no encuentra los `.npk`).
+  - Usar `PROTON_NO_ESYNC=1 PROTON_NO_FSYNC=1 PROTON_NO_NTSYNC=1 PROTON_USE_WINED3D=1` con `GE-Proton10-34`.
+  - Si se necesitan capturas de escenas tardías (ej. `a0113` CRT / 4ta pared), avanzar con `Control_L` sostenido o save temporal para no quedarte solo en el prólogo.
 - **Receta verificada para Kirikiri2 (`Yosuga no Sora`, `Haruka na Sora`, etc.):**
   - `LANG=ja_JP.UTF-8 LC_ALL=ja_JP.UTF-8` (requiere `ja_JP.UTF-8` generado con `locale-gen`).
   - Instalar **`devenum`** y **`quartz`** (`winetricks -q devenum && winetricks --force -q quartz`) en el prefix temporal de `GE-Proton10-34`.
@@ -61,10 +65,14 @@ rm -f data/save.dat data/settings.ini
 SDL_AUDIODRIVER=dummy DISPLAY=:99 taskset -c 0 ./port_linux
 ```
 - Capturar keyframes equivalentes 1-a-1 a los de PC en `psp_shots/`: título, narración NVL/ADV, **decisión interactiva**, **personajes con diálogo**, y **efecto/transición** (guardar `run.log`).
-- Auditar por script Python los archivos `.lrvn` compilados:
+- Al enviar teclas con `xdotool` a un port SDL2, usar **`--delay 40..60`** (sin delay el poll loop de 60 Hz puede perder pulsaciones).
+- Auditar por script Python los archivos `.lrvn` compilados **y los helpers del motor original** (ej. `media/script/function/*.nut`):
+  - **Contar llamadas reales primero:** priorizar opcodes frecuentes y no perder tiempo en funciones con `0` usos activos.
+  - **No asumir unidades ni orden de argumentos:** confirmar `permille` (`1000=100%`) vs `%`, orden `(ms, amp)` en shakes, y valores centinela (`0` = detener/instantáneo, `-1` = zoom continuo).
   - **Decisiones:** contar `OP_ADD_SELECT(16)` / `OP_START_SELECT(17)` y comparar contra el script original (detectar si el compilador está saltando elecciones como `ES.SEL.SET` o `SELECT`).
   - **Screen effects / cámara:** verificar el número de línea exacto donde disparan `OP_FLASH(22)`, `OP_CAMERA(27)`, `OP_SHAKE(32)`, `OP_ZOOM(33)`, `OP_FX(34)` y `OP_TRANSITION(35)`.
-  - **Versión:** confirmar que `kVersion` en `src/main.cpp` coincide con el último tag de git.
+  - **Build PSP real:** si no hay `psp-g++` local, verificar el build de `EBOOT.PBP` en GitHub Actions / CI.
+  - **Versión:** confirmar que `kVersion` en `src/main.cpp` coincide con `APP_VERSION`, badge de `README.md`, `RELEASE_NOTES.md` y el último tag de git.
 
 ---
 
@@ -76,7 +84,7 @@ SDL_AUDIODRIVER=dummy DISPLAY=:99 taskset -c 0 ./port_linux
 | **Decisiones interactivas** | ¿Aparecen **TODAS** las decisiones reales de la historia en los `.lrvn`? ¿Se omiten solo prompts de dev/prólogo si corresponde? Comparar **estilo visual** (banner ahumado, botón, selección), wrapping y navegación arriba/abajo/confirmar. |
 | **Detalles visuales** | Modo **NVL** (arriba, acumulación de párrafos, viñeta suave) vs **ADV** (abajo), caja `Original` (feathering/degradado/bordes/opacidad), **indicador de avance auténtico** (nunca dejar el cursor heredado de otro port), nombre de speaker (flotante vs pestaña/oculto), tipografía, **em-dash (`—`)** en vez de `--`, y limpieza de marcadores de control (`§`). |
 | **Versión y HUD** | `kVersion` sincronizado con el último tag; `show_quick_bar` / `show_status_pill` / mini-iconos de voz y estado sin solaparse. |
-| **Screen effects BIEN** | Compilados desde el script/bytecode **real** (cero hardcode por escena). Probar **inicio, duración y fin exacto** de: fades/crossfades (¿se oculta la caja durante `bg_fade_active_ || trans_active_`?), **`OP_SHAKE`**, **`OP_ZOOM`**, **`OP_CAMERA` (paneos con margen sin bordes negros)**, **`OP_FLASH`**, **`OP_FX` (CRT/filtros)** y **`OP_TRANSITION`**. |
+| **Screen effects BIEN** | Compilados desde el script/bytecode **real** (cero hardcode por escena). Probar **inicio, duración y fin exacto** de: fades/crossfades (¿se oculta la caja durante `bg_fade_active_ || trans_active_`?), **`OP_SHAKE`**, **`OP_ZOOM`**, **`OP_CAMERA` (paneos sin doble división `/16` `/20` y con overscan dinámico sin bordes negros)**, **`OP_FLASH`**, **`OP_FX` (filtros desacoplados, ej. CRT vs caja retro vs glitch)**, **`OP_TRANSITION` (reloj encadenado `trans_start_ = -1.f` tras `loading_active_`)**, pila de overlays (`Delete`/`FadeDelete` + wildcards restaurando el BG base), distinción *veil* persistente (`SP` opaco) vs transparente (`EX` + `Fade`), y que pulsar `X` durante carga/transición la termine sin saltarse diálogo no leído. |
 | **Flujo y rendimiento (1 núcleo)** | Prólogo correcto, orden de escenas, fluidez al pulsar `X` (detectar decodes `OP_CG` repetidos), cero `SIGABRT`/crashes al iniciar. Para profiling profundo usar [PERF_OPTIMIZATION_PROTOCOL.md](PERF_OPTIMIZATION_PROTOCOL.md). |
 
 ---
@@ -84,7 +92,7 @@ SDL_AUDIODRIVER=dummy DISPLAY=:99 taskset -c 0 ./port_linux
 ## 6. Fase D — Roadmap, fixes y cierre
 1. Listar diferencias en orden de impacto (con links a capturas).
 2. Priorizar: **1) bugs de gameplay/imagen → 2) caja de texto y UI → 3) ocultado en transiciones → 4) efectos/cámara desde bytecode real**.
-3. En cada iteración: actualizar `RELEASE_NOTES.md` **antes** del tag, compilar `EBOOT.PBP`, re-capturar para verificar, commit/tag/push como `nikita-crt`.
+3. En cada iteración: actualizar `RELEASE_NOTES.md` **antes** del tag, compilar `EBOOT.PBP`, re-capturar para verificar, commit/tag/push como `nikita-crt`. Si el compilador necesita texturas FX derivadas nuevas (ej. `fx_loading.png`, `fx_crt.png`), extraerlas también en modo `--scripts-only` y sincronizar los scripts en `LuminousHub/tools/<juego>/` para no obligar a reinstalar todos los CGs.
 4. Limpiar `/mnt/BIG_GAMES/Dev/_tmp/` al terminar.
 
 ---
