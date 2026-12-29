@@ -1,3 +1,12 @@
+## v0.1.22
+
+- Synced bundled **`tools/dead/ystb_compile.py`** and **`tools/dead/build_dead_data.py`** with **`LuminousDead` `v0.1.21`** (9 real choices, spoiler-free `DisplayName／InternalName:` speakers, `OP_ZOOM`, `OP_FADE_IN`, `em-dash`, and `cg/tip/xxx*` mask exclusion).
+- Synced `APP_VERSION` to **`0.1.22`**.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v0.1.21
 
 - Fixed PC video source lookup paths for **`LuminousDead`** (`03_Dead_Days/Dead_Days/Dead Days`) and **`LuminousAgape`** (`04_Maggot_Baits/Maggot_Baits/Maggot Baits`).
