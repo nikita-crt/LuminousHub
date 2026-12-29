@@ -1,3 +1,11 @@
+## v0.1.19
+
+- **CRITICAL FIX for `Rebuild Scripts` (`Totono` & `Muramasa`):** fixed a path-matching bug in `--scripts-only` where `elif "/ev/" in norm or "/cg/" in norm:` swallowed every `media/cg/st/` and `media/cg/bu/` character sprite into `known_cgs`, leaving `known_sts` empty and stripping **all `OP_CHAR` sprites** from rebuilt scripts. Run **`Rebuild Scripts`** once after updating to restore all character sprites in both games!
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v0.1.18
 
 - Extended **`Rebuild Scripts`** to support **`LuminousBlack` (`Bible Black`)** standalone on Windows and Linux (bundled `tools/black/`): extracts all `93` cropped RGBA `K*.EDT` character sprites into `data/char/` and recompiles `bb01..bb11.lrvn` with `560 OP_CHAR` calls directly onto the connected PSP.
