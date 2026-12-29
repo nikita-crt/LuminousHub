@@ -1,3 +1,12 @@
+## v0.1.21
+
+- Fixed PC video source lookup paths for **`LuminousDead`** (`03_Dead_Days/Dead_Days/Dead Days`) and **`LuminousAgape`** (`04_Maggot_Baits/Maggot_Baits/Maggot Baits`).
+- Synced `APP_VERSION` to **`0.1.21`**.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v0.1.20
 
 - Added **`Luminous Clown` (*Gore Screaming Show*)** as game **#11** in **Luminous Hub**.

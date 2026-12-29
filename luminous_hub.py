@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.20"
+APP_VERSION = "0.1.21"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -140,11 +140,13 @@ def _find_pc_video_sources(slug: str, search_root: Path) -> Optional[Path]:
             search_root / "euphoria",
         ],
         "LuminousAgape": [
+            search_root / "04_Maggot_Baits" / "Maggot_Baits" / "Maggot Baits",
             search_root / "04_Maggot_Baits" / "Maggot Baits",
             search_root / "Maggot_Baits" / "Maggot Baits",
             search_root / "Maggot Baits",
         ],
         "LuminousDead": [
+            search_root / "03_Dead_Days" / "Dead_Days" / "Dead Days",
             search_root / "03_Dead_Days" / "Dead Days",
             search_root / "Dead_Days" / "Dead Days",
             search_root / "Dead Days",
