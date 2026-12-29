@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.13"
+APP_VERSION = "0.1.14"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -133,25 +133,30 @@ def _find_pc_video_sources(slug: str, search_root: Path) -> Optional[Path]:
     """Locate the user's PC game folder containing op.ypf or dx.npk for video conversion."""
     candidates: dict[str, list[Path]] = {
         "LuminousProhibited": [
+            search_root / "05_Euphoria" / "Euphoria",
             search_root / "Euphoria-00f15a8e1LO-xd" / "Euphoria",
             search_root / "Euphoria",
             search_root / "euphoria",
         ],
         "LuminousAgape": [
+            search_root / "04_Maggot_Baits" / "Maggot Baits",
             search_root / "Maggot_Baits" / "Maggot Baits",
             search_root / "Maggot Baits",
         ],
         "LuminousDead": [
+            search_root / "03_Dead_Days" / "Dead Days",
             search_root / "Dead_Days" / "Dead Days",
             search_root / "Dead Days",
         ],
         "YouMeAndLuminous": [
+            search_root / "10_You_and_Me_and_Her" / "You and Me and Her",
             search_root / "You and Me and Her",
             search_root / "Totono",
         ],
         "LuminousMuramasa": [
-            search_root,
+            search_root / "02_Muramasa" / "Juego_Instalado",
             search_root / "Muramasa",
+            search_root,
         ],
     }
     for cand in candidates.get(slug, []):

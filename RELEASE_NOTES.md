@@ -1,3 +1,9 @@
+## v0.1.14
+
+- Fixed PC game folder auto-detection inside `/mnt/BIG_GAMES/Dev/Luminous/Contenido/` (`10_You_and_Me_and_Her/You and Me and Her`, `02_Muramasa/Juego_Instalado`, `03_Dead_Days`, `04_Maggot_Baits`, `05_Euphoria`) so **`Rebuild Scripts`** and **`Update & Add Videos`** find every installed game automatically.
+
+---
+
 ## v0.1.13
 
 - Added a **`Rebuild Scripts`** button to recompile only `data/scripts/*.lrvn` for `YouMeAndLuminous` (`OP_PHONE`) and `LuminousMuramasa` (`OP_CUBE`) directly from your PC copy without touching saves, CGs, voices, BGM, or videos.
