@@ -46,6 +46,10 @@ DISPLAY=:96 \
   5. **Al menos 1 efecto de pantalla o transición real** (fade, zoom, paneo, shake, flash o filtro CRT).
 - Recortar capturas al área exacta del juego (`import -window root -crop "${W}x${H}+${X}+${Y}" +repage`).
 - Si un motor DirectDraw antiguo da pantalla negra con `wined3d`, usar `Direct3D\renderer=gdi` + `WINEDLLOVERRIDES="ddraw=b"`.
+- **Receta verificada para Kirikiri2 (`Yosuga no Sora`, `Haruka na Sora`, etc.):**
+  - `LANG=ja_JP.UTF-8 LC_ALL=ja_JP.UTF-8` (requiere `ja_JP.UTF-8` generado con `locale-gen`).
+  - Instalar **`devenum`** y **`quartz`** (`winetricks -q devenum && winetricks --force -q quartz`) en el prefix temporal de `GE-Proton10-34`.
+  - Si hay un parche tipo `win11fix_*.xp3`, probar **excluyéndolo vía symlinks temporales** (sin tocar la carpeta original del usuario).
 
 ---
 
