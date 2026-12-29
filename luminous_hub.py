@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.22"
+APP_VERSION = "0.1.23"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -160,6 +160,10 @@ def _find_pc_video_sources(slug: str, search_root: Path) -> Optional[Path]:
             search_root / "02_Muramasa" / "Juego_Instalado",
             search_root / "Muramasa",
             search_root,
+        ],
+        "LuminousClown": [
+            search_root / "Gore Screaming Show" / "Gore Screaming Show",
+            search_root / "Gore Screaming Show",
         ],
         "LuminousBlack": [
             search_root / "09_Bible_Black" / "Bible-Black-The-Game_Win_EN-JA_ISO-Version",
@@ -307,7 +311,7 @@ def _rebuild_dead_tips_and_scripts(
         with cg.open_stream() as fh:
             for ent in cg.entries:
                 norm = ent.name.replace("\\", "/").lower()
-                if not norm.endswith(".png") or "thumb" in norm or not norm.startswith("cg/tip/"):
+                if not norm.endswith(".png") or "thumb" in norm or not norm.startswith("cg/tip/") or norm.startswith("cg/tip/xxx"):
                     continue
                 stem = Path(norm).stem.lower()
                 known_bgs.add(stem)

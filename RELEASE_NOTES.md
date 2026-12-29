@@ -1,3 +1,14 @@
+## v0.1.23
+
+- Fixed `_rebuild_dead_tips_and_scripts()` to also exclude **`cg/tip/xxx*`** transparent eyelid masks (matching `LuminousDead v0.1.21`).
+- Added **`LuminousClown`** PC path candidate (`Gore Screaming Show/Gore Screaming Show`).
+- Synced `README.md` badges and the full Luminous Series table to all latest tags.
+- Synced `APP_VERSION` to **`0.1.23`**.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v0.1.22
 
 - Synced bundled **`tools/dead/ystb_compile.py`** and **`tools/dead/build_dead_data.py`** with **`LuminousDead` `v0.1.21`** (9 real choices, spoiler-free `DisplayName／InternalName:` speakers, `OP_ZOOM`, `OP_FADE_IN`, `em-dash`, and `cg/tip/xxx*` mask exclusion).
