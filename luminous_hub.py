@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.12"
+APP_VERSION = "0.1.13"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -186,7 +186,9 @@ def _sync_game_videos_to_psp(
     tmp_root = Path(tempfile.mkdtemp(prefix="lhub_vid_", dir=str(stage_parent) if stage_parent else None))
     try:
         # Delegate to the project's own build_movies.py when available alongside search_root.
-        bm_path = Path("/mnt/BIG_GAMES") / proj.slug / "tools" / "build_movies.py"
+        bm_path = Path("/mnt/BIG_GAMES/Dev/Luminous/Repos") / proj.slug / "tools" / "build_movies.py"
+        if not bm_path.is_file():
+            bm_path = Path("/mnt/BIG_GAMES") / proj.slug / "tools" / "build_movies.py"
         py_exe = shutil.which("python3") or shutil.which("python") or ("" if getattr(sys, "frozen", False) else sys.executable)
         ran_bm = False
         if bm_path.is_file() and py_exe:
@@ -235,6 +237,67 @@ def _sync_game_videos_to_psp(
         return _count_movies(out_movies) if copied else 0
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+def _rebuild_scripts_to_psp(
+    proj: LuminousProject,
+    psp_target: Path,
+    search_root: Path,
+    progress_cb: Callable[[str], None],
+) -> bool:
+    """Recompile only data/scripts/*.lrvn for Totono/Muramasa without touching saves or media."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    builders = {
+        "YouMeAndLuminous": "build_totono_data.py",
+        "LuminousMuramasa": "build_muramasa_data.py",
+    }
+    script_name = builders.get(proj.slug)
+    if not script_name:
+        return False
+
+    py_exe = shutil.which("python3") or shutil.which("python") or ("" if getattr(sys, "frozen", False) else sys.executable)
+    if not py_exe:
+        return False
+
+    builder = next(
+        (
+            cand
+            for cand in (
+                Path("/mnt/BIG_GAMES/Dev/Luminous/Repos") / proj.slug / "tools" / script_name,
+                Path("/mnt/BIG_GAMES") / proj.slug / "tools" / script_name,
+            )
+            if cand.is_file()
+        ),
+        None,
+    )
+    if not builder:
+        return False
+
+    pc_dir = _find_pc_video_sources(proj.slug, search_root)
+    if not pc_dir or not (pc_dir / "script.npk").is_file():
+        return False
+
+    out_scripts = psp_target / "data" / "scripts"
+    out_scripts.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_scr_", dir=str(search_root) if search_root.is_dir() else None))
+    try:
+        progress_cb(f"Recompiling {proj.title} scripts/*.lrvn...")
+        res = subprocess.run(
+            [
+                py_exe, str(builder),
+                "--game-dir", str(pc_dir),
+                "--work", str(work_dir),
+                "--scripts-only",
+                "--out-scripts", str(out_scripts),
+            ],
+            check=False,
+        )
+        return res.returncode == 0
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def scan_project(psp_game_dir: Path, proj: LuminousProject) -> dict:
@@ -378,8 +441,10 @@ def launch_gui() -> int:
               command=lambda: _check_releases()).pack(side="left", padx=8)
     tk.Button(btn_row, text="Update All Installed", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
               command=lambda: _update_all()).pack(side="right")
-    tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", relief="flat", padx=14, pady=6,
+    tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", relief="flat", padx=12, pady=6,
               command=lambda: _update_and_add_videos()).pack(side="right", padx=(0, 8))
+    tk.Button(btn_row, text="Rebuild Scripts", bg="#8A5A28", fg="#FFFFFF", relief="flat", padx=12, pady=6,
+              command=lambda: _rebuild_scripts()).pack(side="right", padx=(0, 8))
 
     list_wrap = tk.Frame(root, bg=BG, padx=18)
     list_wrap.pack(fill="both", expand=True)
@@ -665,6 +730,44 @@ def launch_gui() -> int:
                     "Luminous Hub",
                     f"Done!\nUpdated EBOOTs: {updated}\nAdded PSP MPEG-1 videos to {vid_games} game(s).",
                 ),
+            ))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _rebuild_scripts():
+        raw = psp_var.get().strip()
+        if not raw:
+            messagebox.showwarning("Luminous Hub", "Connect your PSP or select your PSP/GAME folder first.")
+            return
+        gdir = resolve_psp_game_dir(Path(raw))
+        default_root = Path("/mnt/BIG_GAMES/Dev/Luminous/Contenido")
+        if not default_root.is_dir():
+            default_root = Path("/mnt/BIG_GAMES/YosugaNoSoraPSP-work")
+        if default_root.is_dir():
+            search_root = default_root
+        else:
+            picked = filedialog.askdirectory(title="Select folder containing your PC game copies")
+            if not picked:
+                return
+            search_root = Path(picked)
+
+        def work():
+            rebuilt = []
+            for proj in PROJECTS:
+                if proj.slug not in ("YouMeAndLuminous", "LuminousMuramasa"):
+                    continue
+                st = scan_project(gdir, proj)
+                if not st["installed"]:
+                    continue
+                if _rebuild_scripts_to_psp(
+                    proj, st["target"], search_root,
+                    lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
+                ):
+                    rebuilt.append(proj.title)
+            summary = f"Recompiled scripts/*.lrvn for: {', '.join(rebuilt)}" if rebuilt else "No scripts rebuilt (check PC game folder & repo tools)."
+            root.after(0, lambda: (
+                _scan(),
+                messagebox.showinfo("Luminous Hub", summary),
             ))
 
         threading.Thread(target=work, daemon=True).start()

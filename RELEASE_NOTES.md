@@ -1,3 +1,10 @@
+## v0.1.13
+
+- Added a **`Rebuild Scripts`** button to recompile only `data/scripts/*.lrvn` for `YouMeAndLuminous` (`OP_PHONE`) and `LuminousMuramasa` (`OP_CUBE`) directly from your PC copy without touching saves, CGs, voices, BGM, or videos.
+- Updated local repository/content path detection for `/mnt/BIG_GAMES/Dev/Luminous/`.
+
+---
+
 ## v0.1.12
 
 - Pinned the bottom action bar (`Scan PSP`, `Check Releases`, `Update & Add Videos`, `Update All Installed`) so it is always visible on Windows laptops and smaller displays.

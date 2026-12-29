@@ -8,7 +8,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20CLI-informational)
 ![Language](https://img.shields.io/badge/language-Python%203-3776AB)
-![Version](https://img.shields.io/badge/version-v0.1.12-blue)
+![Version](https://img.shields.io/badge/version-v0.1.13-blue)
 ![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
