@@ -4,11 +4,11 @@
 
 # Luminous Hub
 
-**All-in-one PSP `EBOOT.PBP` updater & health checker for all 10 Luminous Series visual novels.**
+**All-in-one PSP `EBOOT.PBP` updater & health checker for all 11 Luminous Series visual novels.**
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20CLI-informational)
 ![Language](https://img.shields.io/badge/language-Python%203-3776AB)
-![Version](https://img.shields.io/badge/version-v0.1.17-blue)
+![Version](https://img.shields.io/badge/version-v0.1.20-blue)
 ![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -32,7 +32,7 @@ Grab the latest release from **[GitHub Releases](https://github.com/nikita-crt/L
 ## Features
 
 - **Auto-detects PSP** on Windows & Linux (hardened for SD cards whose volume label is `PSP`).
-- **Scans all 10 ports** (`EBOOT.PBP`, scene counts, `voice.pak` cue counts).
+- **Scans all 11 ports** (`EBOOT.PBP`, scene counts, `voice.pak` cue counts).
 - **Live update status badges:** shows **`✓ Up to date`** (green) vs **`↑ Update available`** (gold) per installed game.
 - **One-click updates** directly from GitHub Releases — verifies the `\x00PBP` header before replacing `EBOOT.PBP`.
 - **Self-update button (`Update Hub`)** to update Luminous Hub itself from inside the app.
@@ -52,17 +52,18 @@ python3 luminous_hub.py --update-all /run/media/$USER/PSP
 
 | Project | Target | Themes | Latest |
 | --- | --- | --- | --- |
-| **[Luminous Rabbit](https://github.com/nikita-crt/LuminousRabbit)** | *Yosuga no Sora* (KiriKiri 2) | Sora Summer / Twilight Haruka | `v1.9.16` |
-| **[Luminous Rabbits](https://github.com/nikita-crt/LuminousRabbits)** | *Haruka na Sora* (Entis GLS) | Sora Summer / Twilight Haruka | `v0.1.10` |
-| **[Luminous Song](https://github.com/nikita-crt/LuminousSong)** | *Saya no Uta* (Nitroplus NPA) | Crimson Song / Saya Mist | `v0.1.9` |
-| **[Luminous Milk](https://github.com/nikita-crt/LuminousMilk)** | *Milk inside a bag of milk* (Ren'Py) | Milk Void / Milk Static | `v0.1.8` |
-| **[Luminous Prohibited](https://github.com/nikita-crt/LuminousProhibited)** | *euphoria* (YU-RIS v474) | Prohibited Slate / Clinical White | `v0.1.6` |
-| **[Luminous Black](https://github.com/nikita-crt/LuminousBlack)** | *Bible Black* (ActiveSoft A98) | Obsidian Gold / Crimson Ritual | `v0.1.6` |
-| **[Luminous Agape](https://github.com/nikita-crt/LuminousAgape)** | *Maggot Baits* (YU-RIS v481) | Agape Amber | `v0.1.3` |
-| **[Luminous Dead](https://github.com/nikita-crt/LuminousDead)** | *Dead Days* (YU-RIS v500) | Dead Ash | `v0.1.3` |
-| **[You Me and Luminous](https://github.com/nikita-crt/YouMeAndLuminous)** | *You and Me and Her* (Nitroplus NPK3) | Miyuki Rose / Aoi Sky | `v0.2.2` |
-| **[Luminous Muramasa](https://github.com/nikita-crt/LuminousMuramasa)** | *Full Metal Daemon Muramasa* (Nitroplus NPK3) | Forged Crimson / Tachi Gold | `v0.1.3` |
-| **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP, update status & self-update | `v0.1.7` |
+| **[Luminous Rabbit](https://github.com/nikita-crt/LuminousRabbit)** | *Yosuga no Sora* (KiriKiri 2) | Sora Summer / Twilight Haruka | `v1.9.22` |
+| **[Luminous Rabbits](https://github.com/nikita-crt/LuminousRabbits)** | *Haruka na Sora* (Entis GLS) | Sora Summer / Twilight Haruka | `v0.1.19` |
+| **[Luminous Song](https://github.com/nikita-crt/LuminousSong)** | *Saya no Uta* (Nitroplus NPA) | Crimson Song / Saya Mist | `v0.1.17` |
+| **[Luminous Milk](https://github.com/nikita-crt/LuminousMilk)** | *Milk inside a bag of milk* (Ren'Py) | Milk Void / Milk Static | `v0.1.15` |
+| **[Luminous Prohibited](https://github.com/nikita-crt/LuminousProhibited)** | *euphoria* (YU-RIS v474) | Prohibited Slate / Clinical White | `v0.1.17` |
+| **[Luminous Black](https://github.com/nikita-crt/LuminousBlack)** | *Bible Black* (ActiveSoft A98) | Obsidian Gold / Crimson Ritual | `v0.1.18` |
+| **[Luminous Agape](https://github.com/nikita-crt/LuminousAgape)** | *Maggot Baits* (YU-RIS v481) | Agape Amber / Amber Parchment | `v0.1.17` |
+| **[Luminous Dead](https://github.com/nikita-crt/LuminousDead)** | *Dead Days* (YU-RIS v500) | Dead Ash / Overcast Mist | `v0.1.19` |
+| **[You Me and Luminous](https://github.com/nikita-crt/YouMeAndLuminous)** | *You and Me and Her* (Nitroplus NPK3) | Miyuki Rose / Sakura Daylight | `v0.2.28` |
+| **[Luminous Muramasa](https://github.com/nikita-crt/LuminousMuramasa)** | *Full Metal Daemon Muramasa* (Nitroplus NPK3) | Forged Crimson / Ivory Washi | `v0.1.21` |
+| **[Luminous Clown](https://github.com/nikita-crt/LuminousClown)** | *Gore Screaming Show* (Black Cyc GPK/SPT) | Carnival Crimson / Porcelain Big-Top | `v0.1.0` |
+| **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP, update status & self-update | `v0.1.20` |
 
 ---
 
