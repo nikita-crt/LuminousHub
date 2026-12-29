@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.11"
+APP_VERSION = "0.1.12"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -318,45 +318,107 @@ def launch_gui() -> int:
     MINT = "#7FD8A8"
     GOLD = "#E4B85A"
 
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+
     root = tk.Tk()
     root.title(f"Luminous Hub v{APP_VERSION} — PSP Series Updater")
-    root.geometry("760x560")
-    root.minsize(700, 500)
+    root.geometry("820x680")
+    root.minsize(720, 480)
     root.configure(bg=BG)
 
-    hdr = tk.Frame(root, bg=HEADER, height=70)
-    hdr.pack(fill="x")
+    try:
+        base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        icon_path = base_dir / "logo_120.png"
+        if not icon_path.is_file():
+            icon_path = Path(__file__).resolve().parent / "assets" / "logo_120.png"
+        if icon_path.is_file():
+            from PIL import Image, ImageTk
+            icon_img = ImageTk.PhotoImage(Image.open(icon_path).convert("RGBA"))
+            root.iconphoto(True, icon_img)
+            root._icon_ref = icon_img  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+    hdr = tk.Frame(root, bg=HEADER, height=66)
+    hdr.pack(fill="x", side="top")
     hdr.pack_propagate(False)
     tb = tk.Frame(hdr, bg=HEADER)
-    tb.pack(side="left", padx=18, pady=12)
+    tb.pack(side="left", padx=18, pady=10)
     tk.Label(tb, text=f"Luminous Hub  v{APP_VERSION}", font=("Segoe UI", 16, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
     tk.Label(tb, text="All-in-one PSP EBOOT.PBP updater for all 10 Luminous Series ports  ·  Never touches saves or data/",
              font=("Segoe UI", 9), fg=MUTED, bg=HEADER).pack(anchor="w")
     tk.Button(hdr, text="Update Hub", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=12, pady=5,
               command=lambda: _update_hub()).pack(side="right", padx=18)
 
-    top = tk.Frame(root, bg=BG, padx=18, pady=10)
-    top.pack(fill="x")
+    top = tk.Frame(root, bg=BG, padx=18, pady=8)
+    top.pack(fill="x", side="top")
     psp_var = tk.StringVar()
     tk.Label(top, text="PSP / GAME folder:", font=("Segoe UI", 9, "bold"), fg=TEXT, bg=BG).pack(side="left")
-    tk.Entry(top, textvariable=psp_var, font=("Segoe UI", 9), bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="solid", bd=1).pack(side="left", fill="x", expand=True, padx=8, ipady=3)
-    tk.Button(top, text="Detect PSP", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=10,
+    tk.Entry(top, textvariable=psp_var, font=("Segoe UI", 9), bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+             highlightthickness=1, highlightbackground="#2E3552", highlightcolor="#5C7CFA").pack(side="left", fill="x", expand=True, padx=8, ipady=4)
+    tk.Button(top, text="Detect PSP", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=10, pady=3,
               command=lambda: _detect()).pack(side="left", padx=(0, 6))
-    tk.Button(top, text="Browse...", bg=PANEL, fg=TEXT, relief="flat", padx=10,
+    tk.Button(top, text="Browse...", bg=PANEL, fg=TEXT, relief="flat", padx=10, pady=3,
               command=lambda: _browse()).pack(side="left")
 
-    cards_frame = tk.Frame(root, bg=BG, padx=18)
-    cards_frame.pack(fill="both", expand=True)
-
+    # Pack bottom bar BEFORE the scrollable list so buttons are always visible on smaller screens.
     status_var = tk.StringVar(value="Connect your PSP in USB mode or browse to your PSP/GAME folder.")
+    bot = tk.Frame(root, bg=BG, padx=18, pady=10)
+    bot.pack(fill="x", side="bottom")
+    tk.Label(bot, textvariable=status_var, font=("Segoe UI", 9), fg=MUTED, bg=BG).pack(anchor="w", pady=(0, 6))
+    btn_row = tk.Frame(bot, bg=BG)
+    btn_row.pack(fill="x")
+    tk.Button(btn_row, text="Scan PSP", bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6, command=lambda: _scan()).pack(side="left")
+    tk.Button(btn_row, text="Check Releases", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
+              command=lambda: _check_releases()).pack(side="left", padx=8)
+    tk.Button(btn_row, text="Update All Installed", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
+              command=lambda: _update_all()).pack(side="right")
+    tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", relief="flat", padx=14, pady=6,
+              command=lambda: _update_and_add_videos()).pack(side="right", padx=(0, 8))
+
+    list_wrap = tk.Frame(root, bg=BG, padx=18)
+    list_wrap.pack(fill="both", expand=True)
+    canvas = tk.Canvas(list_wrap, bg=BG, highlightthickness=0, bd=0)
+    scrollbar = tk.Scrollbar(list_wrap, orient="vertical", command=canvas.yview)
+    cards_frame = tk.Frame(canvas, bg=BG)
+    cards_window = canvas.create_window((0, 0), window=cards_frame, anchor="nw")
+    canvas.configure(yscrollcommand=scrollbar.set)
+
+    def _on_frame_configure(_event=None):
+        canvas.configure(scrollregion=canvas.bbox("all"))
+
+    def _on_canvas_configure(event):
+        canvas.itemconfigure(cards_window, width=event.width)
+
+    def _on_mousewheel(event):
+        if event.delta:
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        elif event.num == 4:
+            canvas.yview_scroll(-2, "units")
+        elif event.num == 5:
+            canvas.yview_scroll(2, "units")
+
+    cards_frame.bind("<Configure>", _on_frame_configure)
+    canvas.bind("<Configure>", _on_canvas_configure)
+    canvas.bind_all("<MouseWheel>", _on_mousewheel)
+    canvas.bind_all("<Button-4>", _on_mousewheel)
+    canvas.bind_all("<Button-5>", _on_mousewheel)
+    scrollbar.pack(side="right", fill="y")
+    canvas.pack(side="left", fill="both", expand=True)
+
     release_cache: dict[str, dict] = {}
     row_widgets: dict[str, dict] = {}
 
     for proj in PROJECTS:
-        row = tk.Frame(cards_frame, bg=PANEL, bd=1, relief="solid")
-        row.pack(fill="x", pady=4)
+        row = tk.Frame(cards_frame, bg=PANEL, bd=0, highlightthickness=1, highlightbackground="#2E3552")
+        row.pack(fill="x", pady=3)
         tk.Frame(row, bg=proj.accent, width=6).pack(side="left", fill="y")
-        info = tk.Frame(row, bg=PANEL, padx=10, pady=6)
+        info = tk.Frame(row, bg=PANEL, padx=10, pady=5)
         info.pack(side="left", fill="x", expand=True)
         tk.Label(info, text=f"{proj.title}  —  {proj.game_name}", font=("Segoe UI", 10, "bold"), fg=TEXT, bg=PANEL).pack(anchor="w")
         local_lbl = tk.Label(info, text="Not scanned yet", font=("Segoe UI", 9), fg=MUTED, bg=PANEL)
@@ -365,21 +427,8 @@ def launch_gui() -> int:
         rel_lbl.pack(side="left")
         btn = tk.Button(row, text="Update EBOOT", bg="#28314A", fg="#FFFFFF", relief="flat", padx=10, pady=4,
                         state="disabled", command=lambda p=proj: _update_one(p))
-        btn.pack(side="right", padx=10, pady=6)
+        btn.pack(side="right", padx=10, pady=5)
         row_widgets[proj.slug] = {"local": local_lbl, "rel": rel_lbl, "btn": btn}
-
-    bot = tk.Frame(root, bg=BG, padx=18, pady=10)
-    bot.pack(fill="x")
-    tk.Label(bot, textvariable=status_var, font=("Segoe UI", 9), fg=MUTED, bg=BG).pack(anchor="w", pady=(0, 6))
-    btn_row = tk.Frame(bot, bg=BG)
-    btn_row.pack(fill="x")
-    tk.Button(btn_row, text="Scan PSP", bg=PANEL, fg=TEXT, padx=14, pady=6, command=lambda: _scan()).pack(side="left")
-    tk.Button(btn_row, text="Check Releases", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
-              command=lambda: _check_releases()).pack(side="left", padx=8)
-    tk.Button(btn_row, text="Update All Installed", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
-              command=lambda: _update_all()).pack(side="right")
-    tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", relief="flat", padx=14, pady=6,
-              command=lambda: _update_and_add_videos()).pack(side="right", padx=(0, 8))
 
     def _detect():
         roots = detect_psp_roots()

@@ -1,3 +1,12 @@
+## v0.1.12
+
+- Pinned the bottom action bar (`Scan PSP`, `Check Releases`, `Update & Add Videos`, `Update All Installed`) so it is always visible on Windows laptops and smaller displays.
+- Made the 10-game list scrollable with mouse wheel support.
+- Enabled Windows per-monitor DPI awareness and replaced thick `solid` Tk borders with crisp dark hairline borders.
+- Added the custom Luminous Hub window icon (replaces the default Tk feather).
+
+---
+
 ## v0.1.11
 
 - Switched Windows builds from PyInstaller `--onefile` to `--onedir` packaged as `LuminousHub-Windows.zip` to significantly reduce Windows Defender false positives.
