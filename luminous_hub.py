@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.15"
+APP_VERSION = "0.1.16"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -253,6 +253,74 @@ def _find_bundled_tools_dir(sub: str) -> Optional[Path]:
     return None
 
 
+def _rebuild_dead_tips_and_scripts(
+    psp_target: Path,
+    pc_dir: Path,
+    progress_cb: Callable[[str], None],
+) -> bool:
+    """Convert missing cg/tip/ chat-bubble PNGs (480x272) and recompile bn.ypf -> data/scripts/*.lrvn."""
+    import io
+    from PIL import Image
+
+    pac = pc_dir / "pac" if (pc_dir / "pac").is_dir() else pc_dir
+    if not (pac / "cg.ypf").is_file() or not (pac / "bn.ypf").is_file():
+        return False
+
+    tools_dir = _find_bundled_tools_dir("dead")
+    if not tools_dir:
+        return False
+
+    old_path = list(sys.path)
+    for stale in ("ypf_extract", "ystb_compile", "pack_pak", "build_dead_data"):
+        sys.modules.pop(stale, None)
+    try:
+        import importlib
+        sys.path.insert(0, str(tools_dir))
+        ypf_extract = importlib.import_module("ypf_extract")
+        build_dead_data = importlib.import_module("build_dead_data")
+
+        out_bg = psp_target / "data" / "bg"
+        out_char = psp_target / "data" / "char"
+        out_bgm = psp_target / "data" / "bgm"
+        out_se = psp_target / "data" / "se"
+        out_scripts = psp_target / "data" / "scripts"
+        out_bg.mkdir(parents=True, exist_ok=True)
+        out_scripts.mkdir(parents=True, exist_ok=True)
+
+        progress_cb("Adding Dead Days cg/tip/ chat-bubble frames...")
+        cg = ypf_extract.YpfArchive(pac / "cg.ypf")
+        known_bgs = {p.stem.lower() for p in out_bg.glob("*.png")}
+        known_chars = {p.stem.lower() for p in out_char.glob("*.png")} if out_char.is_dir() else set()
+        added = 0
+        with cg.open_stream() as fh:
+            for ent in cg.entries:
+                norm = ent.name.replace("\\", "/").lower()
+                if not norm.endswith(".png") or "thumb" in norm or not norm.startswith("cg/tip/"):
+                    continue
+                stem = Path(norm).stem.lower()
+                known_bgs.add(stem)
+                dst = out_bg / f"{stem}.png"
+                if dst.exists():
+                    continue
+                raw = cg.read_entry(ent, fh)
+                img = Image.open(io.BytesIO(raw)).convert("RGB")
+                if img.size != (480, 272):
+                    img = img.resize((480, 272), Image.Resampling.LANCZOS)
+                img.save(dst, format="PNG", optimize=False)
+                added += 1
+
+        known_bgm = {p.stem.lower() for p in out_bgm.glob("*.ogg")} if out_bgm.is_dir() else set()
+        known_se = {p.stem.lower() for p in out_se.glob("*.ogg")} if out_se.is_dir() else set()
+        known_voices: set[str] = set()
+        progress_cb(f"Added {added} tip frames — recompiling Dead Days scripts...")
+        build_dead_data.build_scripts(
+            pac / "bn.ypf", out_scripts, known_bgs, known_chars, known_bgm, known_se, known_voices
+        )
+        return True
+    finally:
+        sys.path[:] = old_path
+
+
 def _rebuild_scripts_to_psp(
     proj: LuminousProject,
     psp_target: Path,
@@ -260,6 +328,8 @@ def _rebuild_scripts_to_psp(
     progress_cb: Callable[[str], None],
 ) -> bool:
     """Recompile only data/scripts/*.lrvn in-process using bundled compilers (zero external Python needed)."""
+    if proj.slug == "LuminousDead":
+        return _rebuild_dead_tips_and_scripts(psp_target, pc_dir, progress_cb)
     import importlib
     import shutil
     import tempfile
@@ -749,7 +819,7 @@ def launch_gui() -> int:
 
         targets: list[tuple[LuminousProject, dict, Path]] = []
         for proj in PROJECTS:
-            if proj.slug not in ("YouMeAndLuminous", "LuminousMuramasa"):
+            if proj.slug not in ("YouMeAndLuminous", "LuminousMuramasa", "LuminousDead"):
                 continue
             st = scan_project(gdir, proj)
             if not st["installed"]:
@@ -757,12 +827,17 @@ def launch_gui() -> int:
             pc_dir = _find_pc_video_sources(proj.slug, default_root) if default_root.is_dir() else None
             if not pc_dir:
                 picked = filedialog.askdirectory(
-                    title=f"Select your PC copy folder for {proj.game_name} (where script.npk is)"
+                    title=f"Select your PC copy folder for {proj.game_name}"
                 )
                 if not picked:
                     continue
                 cand = Path(picked)
-                if not (cand / "script.npk").is_file():
+                if proj.slug == "LuminousDead":
+                    ok = (cand / "pac" / "bn.ypf").is_file() or (cand / "bn.ypf").is_file()
+                    if not ok:
+                        messagebox.showwarning("Luminous Hub", f"Could not find bn.ypf in:\n{cand}\n\nSkipping {proj.title}.")
+                        continue
+                elif not (cand / "script.npk").is_file():
                     messagebox.showwarning(
                         "Luminous Hub",
                         f"Could not find script.npk in:\n{cand}\n\nSkipping {proj.title}.",
@@ -772,7 +847,7 @@ def launch_gui() -> int:
             targets.append((proj, st, pc_dir))
 
         if not targets:
-            messagebox.showinfo("Luminous Hub", "No installed Totono / Muramasa games selected for script rebuild.")
+            messagebox.showinfo("Luminous Hub", "No installed Totono / Muramasa / Dead Days games selected.")
             return
 
         def work():

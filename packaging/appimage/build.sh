@@ -25,6 +25,7 @@ PY="${PYTHON:-python3}"
   --add-data "$ROOT/assets/logo_120.png:." \
   --add-data "$ROOT/tools/totono:tools/totono" \
   --add-data "$ROOT/tools/muramasa:tools/muramasa" \
+  --add-data "$ROOT/tools/dead:tools/dead" \
   "$ROOT/luminous_hub.py"
 
 mv "$SETUP_STAGE/dist/LuminousHub" "$APPDIR/usr/lib/hub"

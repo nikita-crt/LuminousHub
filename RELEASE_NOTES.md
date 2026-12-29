@@ -1,3 +1,10 @@
+## v0.1.16
+
+- Extended **`Rebuild Scripts`** to support **`LuminousDead` (`Dead Days`)** standalone on Windows and Linux (bundled `tools/dead/`).
+- Automatically extracts any missing **`cg/tip/`** chat-bubble frames (`480×272`) and recompiles `bn.ypf` → `data/scripts/*.lrvn` without touching saves, voices, BGM, SE, or existing backgrounds/videos.
+
+---
+
 ## v0.1.15
 
 - **`Rebuild Scripts` now works 100% standalone on Windows and Linux** — no Python install, no Git repos, and no Linux paths required.
