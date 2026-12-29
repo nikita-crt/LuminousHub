@@ -36,8 +36,15 @@ SDL_VIDEODRIVER=x11 \
 DISPLAY=:96 \
 "$HOME/.local/share/Steam/compatibilitytools.d/GE-Proton10-34/proton" run "<RUTA_EXE>"
 ```
-- Esperar la ventana con `xdotool search --onlyvisible --name "."`.
-- Avanzar con `Return` / clic y capturar `12` keyframes en `pc_shots/pc_01.png .. pc_12.png` con `import -window root`.
+- Esperar la ventana con `xdotool search --onlyvisible --name "."` y verificar geometría real con `xdotool getwindowgeometry --shell "$WIN"` (no asumir `1280×720` ni `(0,0)` — muchos motores YU-RIS/Wine abren `1024×768` o `1152×720` desplazados).
+- Si la ventana está desplazada, moverla a `(0,0)` con `xdotool windowmove` o calcular clics relativos a `+$X+$Y`. Usar clics sostenidos (`mousedown 1; sleep 0.25; mouseup 1`) en motores que pollean mouse por frame (ej. YU-RIS).
+- Avanzar con `Return` / clic / `Control_L` (skip) para capturar **al menos**:
+  1. Arranque, aviso legal y menú principal.
+  2. Primeras escenas de narración (verificar si usa modo **NVL** o **ADV**).
+  3. **Primera decisión interactiva real** (anotar texto exacto, estilo de banner y navegación).
+  4. **Primeros personajes en pantalla** (sprite solo y 2+ sprites si aplica, expresión facial + diálogo con nombre de speaker).
+  5. **Al menos 1 efecto de pantalla o transición real** (fade, zoom, paneo, shake, flash o filtro CRT).
+- Recortar capturas al área exacta del juego (`import -window root -crop "${W}x${H}+${X}+${Y}" +repage`).
 - Si un motor DirectDraw antiguo da pantalla negra con `wined3d`, usar `Direct3D\renderer=gdi` + `WINEDLLOVERRIDES="ddraw=b"`.
 
 ---
@@ -48,23 +55,24 @@ Xvfb :99 -screen 0 480x272x24 >/dev/null 2>&1 &
 rm -f data/save.dat data/settings.ini
 SDL_AUDIODRIVER=dummy DISPLAY=:99 taskset -c 0 ./port_linux
 ```
-- Capturar `12` keyframes equivalentes en `psp_shots/psp_01.png .. psp_12.png` (y guardar `run.log`).
-- Verificar además por script Python el número de línea exacto donde disparan los opcodes de efecto (`OP_FLASH`, `OP_CAMERA`, `OP_SHAKE`, `OP_ZOOM`, `OP_FX`, `OP_TRANSITION`).
+- Capturar keyframes equivalentes 1-a-1 a los de PC en `psp_shots/`: título, narración NVL/ADV, **decisión interactiva**, **personajes con diálogo**, y **efecto/transición** (guardar `run.log`).
+- Auditar por script Python los archivos `.lrvn` compilados:
+  - **Decisiones:** contar `OP_ADD_SELECT(16)` / `OP_START_SELECT(17)` y comparar contra el script original (detectar si el compilador está saltando elecciones como `ES.SEL.SET` o `SELECT`).
+  - **Screen effects / cámara:** verificar el número de línea exacto donde disparan `OP_FLASH(22)`, `OP_CAMERA(27)`, `OP_SHAKE(32)`, `OP_ZOOM(33)`, `OP_FX(34)` y `OP_TRANSITION(35)`.
+  - **Versión:** confirmar que `kVersion` en `src/main.cpp` coincide con el último tag de git.
 
 ---
 
-## 5. Checklist de comparación PC vs PSP
-| Categoría | Qué revisar |
+## 5. Checklist obligatoria de comparación PC vs PSP
+| Categoría | Qué revisar **BIEN** |
 |---|---|
-| **Aspect ratio / encuadre** | 16:9 vs 4:3 (¿imágenes estiradas o pillarbox correcto?) |
-| **Caja de texto (`Original`)** | Forma, degradado/opacidad, bordes, posición, altura sin clipping |
-| **Tipografía y hablante** | Contraste, serif/sans, nombre del personaje, margen, typewriter |
-| **Indicadores** | Chevron / cursor de avance, `SKIP`/`AUTO`, barra rápida |
-| **Visibilidad en transiciones** | ¿Se oculta la caja durante fades de BG / transiciones? |
-| **Personajes y CGs** | Orientación, colorimetría (RGB vs BGR), layering, overlays |
-| **Efectos de pantalla** | Inicio y **fin exacto** (CRT, flash, shake, zoom, paneos `Move`) |
-| **Flujo y decisiones** | Prólogo correcto, orden de escenas, menús de elección |
-| **Rendimiento (1 núcleo)** | Fluidez al pulsar `X` (detectar decodes `OP_CG` repetidos seguidos) |
+| **Aspect ratio / encuadre** | `4:3` (`640×480` / `1024×768`) vs `16:10` (`1152×720`) vs `16:9` (`1280×720`). ¿Opción `Screen Mode` con `Original 4:3` default si el juego es `4:3`? ¿Caja ajustada al área `4:3` (`362px`)? |
+| **Personajes cara a cara** | **Escala y encuadre** (altura de cabeza/hombros respecto a PC, corte inferior flush), posición X/Y, **expresiones faciales** por línea, orientación/colorimetría (RGB vs BGR), layering y distribución de **2+ sprites simultáneos**. |
+| **Decisiones interactivas** | ¿Aparecen **TODAS** las decisiones reales de la historia en los `.lrvn`? ¿Se omiten solo prompts de dev/prólogo si corresponde? Comparar **estilo visual** (banner ahumado, botón, selección), wrapping y navegación arriba/abajo/confirmar. |
+| **Detalles visuales** | Modo **NVL** (arriba, acumulación de párrafos, viñeta suave) vs **ADV** (abajo), caja `Original` (feathering/degradado/bordes/opacidad), **indicador de avance auténtico** (nunca dejar el cursor heredado de otro port), nombre de speaker (flotante vs pestaña/oculto), tipografía, **em-dash (`—`)** en vez de `--`, y limpieza de marcadores de control (`§`). |
+| **Versión y HUD** | `kVersion` sincronizado con el último tag; `show_quick_bar` / `show_status_pill` / mini-iconos de voz y estado sin solaparse. |
+| **Screen effects BIEN** | Compilados desde el script/bytecode **real** (cero hardcode por escena). Probar **inicio, duración y fin exacto** de: fades/crossfades (¿se oculta la caja durante `bg_fade_active_ || trans_active_`?), **`OP_SHAKE`**, **`OP_ZOOM`**, **`OP_CAMERA` (paneos con margen sin bordes negros)**, **`OP_FLASH`**, **`OP_FX` (CRT/filtros)** y **`OP_TRANSITION`**. |
+| **Flujo y rendimiento (1 núcleo)** | Prólogo correcto, orden de escenas, fluidez al pulsar `X` (detectar decodes `OP_CG` repetidos), cero `SIGABRT`/crashes al iniciar. |
 
 ---
 
@@ -78,17 +86,20 @@ SDL_AUDIODRIVER=dummy DISPLAY=:99 taskset -c 0 ./port_linux
 
 ## 7. Fase E — Reporte Final (Screenshots Cara a Cara + Análisis)
 Antes de dar por cerrado el testeo, generar **siempre** un reporte final (en respuesta o artifact `.md`) que incluya:
-1. **Tabla comparativa cara a cara** con las capturas reales de PC (Proton) vs port PSP (`480×272`, 1 núcleo `taskset -c 0`):
+1. **Tabla comparativa cara a cara** con las capturas reales de PC (Proton) vs port PSP (`480×272`, 1 núcleo `taskset -c 0`), cubriendo **título, narración, decisión, personajes y screen effects**:
    ```markdown
    | Momento | PC (Proton) | PSP (1 núcleo, 480×272) | Estado |
    |---|---|---|---|
    | Arranque / Título | ![PC](pc_01.png) | ![PSP](psp_01.png) | Exacto / Parcial / Falta |
-   | Caja de texto | ![PC](pc_05.png) | ![PSP](psp_05.png) | ... |
-   | Transición / Efecto | ![PC](pc_08.png) | ![PSP](psp_08.png) | ... |
+   | Narración (NVL / ADV) | ![PC](pc_04.png) | ![PSP](psp_04.png) | ... |
+   | Decisión interactiva | ![PC](pc_06.png) | ![PSP](psp_06.png) | ... |
+   | Personaje(s) + diálogo | ![PC](pc_08.png) | ![PSP](psp_08.png) | ... |
+   | Screen effect / Transición | ![PC](pc_10.png) | ![PSP](psp_10.png) | ... |
    ```
 2. **Análisis de diferencias** clasificado en:
-   - **Coincidencias exactas** (timing, textos, proporción, assets).
-   - **Diferencias visuales** (caja de texto, fuente, bordes, contraste, posición de sprites).
-   - **Diferencias funcionales / faltantes** (decisiones, efectos de pantalla, cámara, audio).
+   - **Coincidencias exactas** (timing, textos, proporción, assets, expresiones).
+   - **Diferencias visuales** (caja de texto, feathering, cursor de avance, fuente, em-dash, escala/posición de sprites, estilo de decisiones).
+   - **Diferencias funcionales / faltantes** (decisiones faltantes en `.lrvn`, screen effects, zoom/paneos de cámara, `kVersion`, audio).
+   - *(Nunca adjuntar capturas explícitas NSFW en el reporte; resumir solo layout/UI.)*
 3. **Siguientes pasos priorizados** (qué se corrige primero y qué se deja para después).
 4. **Limpieza confirmada:** indicar que no quedaron procesos colgados (`Xvfb` / `wine` / `proton`) ni carpetas temporales pesadas.
