@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.26"
+APP_VERSION = "0.1.27"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 

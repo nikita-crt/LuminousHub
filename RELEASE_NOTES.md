@@ -1,3 +1,11 @@
+## v0.1.27
+
+- Synced bundled **`tools/totono/sq_compile.py`** and **`tools/totono/build_totono_data.py`** with **`YouMeAndLuminous v0.3.15`** (full PC FX parity: permille `Scale`, direct PSP-pixel `Move` across all CG/effect layers, `FadeDelete`/`Delete` overlay stack pop, persistent `CreateColorSP`/`EX` + `Fade` screen veil, `GameFilterTes` 8-mode `"Now Loading..."` + CRT + mosaic wipe, `MetaScene*` CRT eyelid transitions, `WorldReCreate*` 4th-wall glitch/negative flash, and fixed `Shake`/`BGPlainShake`).
+- **`Rebuild Scripts`** for `YouMeAndLuminous` (`--scripts-only`) now also automatically extracts the authentic PC `fx_loading.png` (`Now Loading...`) and `fx_crt.png` (CRT aperture grille + scanlines) textures into `data/bg/` when missing.
+- Updated `README.md` project table to all current latest versions and synced `APP_VERSION` to **`0.1.27`**.
+
+---
+
 ## v0.1.26
 
 - Added **`PERF_OPTIMIZATION_PROTOCOL.md`** — reusable performance, latency, memory, and prologue-integrity profiling protocol for all Luminous PSP ports (with `LuminousClown` prioritized first).
