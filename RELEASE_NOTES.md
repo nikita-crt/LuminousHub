@@ -1,3 +1,10 @@
+## v0.1.29
+
+- Synced bundled **`tools/muramasa/sq_compile.py`** with **`LuminousMuramasa v0.1.25`** (unlocking `18,248` FX instructions across all `883` Muramasa scenes: `7,468` persistent `veil_*` FX, `3,697` `OP_CAMERA` pans, `3,566` `OP_ZOOM` permille zooms, `2,214` `OP_TRANSITION` wipes incl. `blind`/`circle`/`slide_*`, `1,303` `OP_SHAKE`, overlay layer stack, and `OP_CG` deduplication).
+- Updated `README.md` project table and synced `APP_VERSION` to **`0.1.29`**.
+
+---
+
 ## v0.1.28
 
 - Integrated lessons learned from the **`YouMeAndLuminous v0.3.15`** FX parity overhaul into **`PC_VS_PSP_TEST_PROTOCOL.md`** and **`PERF_OPTIMIZATION_PROTOCOL.md`**:

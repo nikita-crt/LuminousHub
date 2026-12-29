@@ -60,7 +60,13 @@ OP_ON_GLOBAL_FLAG = 19
 OP_IF = 20
 OP_JUMP = 21
 OP_FLASH = 22
+OP_CAMERA = 27
+OP_TONE = 28
 OP_CUBE = 29
+OP_SHAKE = 32
+OP_ZOOM = 33
+OP_FX = 34
+OP_TRANSITION = 35
 
 _SLOT_X_MAP: dict[str, str] = {
     "L": "-220",
@@ -622,8 +628,68 @@ def compile_scene(
     current_voice = ""
     current_speaker = ""
     active_slots: dict[str, str] = {}
+    base_bg: str = ""
+    last_emitted_bg: str = ""
+    overlay_layers: list[tuple[str, str]] = []
+    color_layers: dict[str, str] = {}
     pending_choice_opts: list[str] = []
     emitted_choices: list[tuple[int, list[str]]] = []
+
+    def _color_veil_fx(raw_color: str) -> str:
+        c = raw_color.strip().upper()
+        if "WHITE" in c or "白" in c:
+            return "veil_white"
+        if "RED" in c or "赤" in c:
+            return "veil_red"
+        return "veil_black"
+
+    def _is_color_layer(name: str) -> bool:
+        return name in color_layers or any(k in name for k in ("黒幕", "白幕", "絵色", "フラッシュ", "ホワイト", "ブラック"))
+
+    def _is_visual_bg_layer(name: str) -> bool:
+        return any(k in name for k in ("背景", "BG", "bg", "絵専", "絵演", "絵板")) and "st" not in name.lower() and "ST" not in name
+
+    def _mask_to_trans(mask: str) -> str:
+        m = mask.lower()
+        if "blind" in m:
+            return "blind"
+        if "circle" in m or "zoom" in m:
+            return "circle"
+        if "mosaic" in m:
+            return "mosaic"
+        if "noise" in m:
+            return "noise"
+        if "slide_02" in m:
+            return "slide_d"
+        if "slide_03" in m:
+            return "slide_l"
+        if "slide_04" in m:
+            return "slide_u"
+        if "slide_05" in m or "slide_06" in m:
+            return "slide_r"
+        if "slide_01_03" in m:
+            return "slide_u"
+        if "slide_01_02" in m:
+            return "slide_d"
+        if "slide" in m:
+            return "slide_r"
+        return ""
+
+    def _match_layer(pattern: str, name: str) -> bool:
+        p = pattern.strip().lstrip("@")
+        n = name.strip().lstrip("@")
+        if not p:
+            return False
+        if p.endswith("*"):
+            return n.startswith(p[:-1])
+        return p == n
+
+    def _num(val: Any) -> int | None:
+        if isinstance(val, bool) or val is None:
+            return None
+        if isinstance(val, (int, float)):
+            return int(val)
+        return None
 
     def resolve_target(tgt: str) -> str:
         t = tgt.lower()
@@ -634,17 +700,34 @@ def compile_scene(
                 return cand
         return t
 
-    def emit_bg_or_cg(raw_path: str) -> None:
+    def emit_bg_or_cg(raw_path: str, layer_name: str = "") -> None:
+        nonlocal base_bg, last_emitted_bg
         astem = ascii_stem(raw_path, is_char=False)
         if not astem:
             return
         if astem in valid_cgs:
             active_slots.clear()
-            ops.append((OP_CG, [st.intern(astem)]))
-            stats["cgs"] += 1
+            if astem != last_emitted_bg:
+                ops.append((OP_CG, [st.intern(astem)]))
+                last_emitted_bg = astem
+                stats["cgs"] += 1
+            if layer_name:
+                overlay_layers[:] = [(ln, sm) for ln, sm in overlay_layers if ln != layer_name]
+                overlay_layers.append((layer_name, astem))
+            else:
+                base_bg = astem
+                overlay_layers.clear()
         elif astem in valid_bgs:
-            ops.append((OP_CG, [st.intern(astem)]))
-            stats["bgs"] += 1
+            if astem != last_emitted_bg:
+                ops.append((OP_CG, [st.intern(astem)]))
+                last_emitted_bg = astem
+                stats["bgs"] += 1
+            if layer_name and not layer_name.startswith(("背景", "BG")):
+                overlay_layers[:] = [(ln, sm) for ln, sm in overlay_layers if ln != layer_name]
+                overlay_layers.append((layer_name, astem))
+            else:
+                base_bg = astem
+                overlay_layers.clear()
 
     def flush_pending_choice() -> None:
         nonlocal pending_choice_opts
@@ -684,12 +767,107 @@ def compile_scene(
                         emit_bg_or_cg(a)
                         break
             elif cname in ("CreateTextureSP", "CreateTextureEX", "CreateTexture"):
+                lname = args[0].strip() if (args and isinstance(args[0], str)) else ""
                 for a in args:
                     if isinstance(a, str):
                         al = a.lower()
                         if "cg/bg/" in al or "cg/ev/" in al or "cg/ef/efbg" in al or al.startswith("efbg"):
-                            emit_bg_or_cg(a)
+                            emit_bg_or_cg(a, layer_name=lname)
                             break
+            elif cname in ("CreateColorSP", "CreateColorSPadd"):
+                lname = args[0].strip() if (args and isinstance(args[0], str)) else ""
+                col = args[2] if (len(args) > 2 and isinstance(args[2], str)) else "BLACK"
+                fx_name = _color_veil_fx(col)
+                if lname:
+                    color_layers[lname] = fx_name
+                ops.append((OP_FX, [st.intern(fx_name), st.intern("0")]))
+            elif cname in ("CreateColorEX", "CreateColorEXadd"):
+                lname = args[0].strip() if (args and isinstance(args[0], str)) else ""
+                col = args[2] if (len(args) > 2 and isinstance(args[2], str)) else "BLACK"
+                if lname:
+                    color_layers[lname] = _color_veil_fx(col)
+            elif cname == "Fade":
+                lname = args[0].strip() if (args and isinstance(args[0], str)) else ""
+                ms = _num(args[1]) if len(args) > 1 else 300
+                alpha = _num(args[2]) if len(args) > 2 else None
+                if ms is None:
+                    ms = 300
+                ms = max(0, min(4000, ms))
+                if lname and _is_color_layer(lname) and alpha is not None:
+                    if alpha >= 400:
+                        fx_name = color_layers.get(lname, _color_veil_fx(lname))
+                        ops.append((OP_FX, [st.intern(fx_name), st.intern(str(ms))]))
+                    elif alpha <= 50:
+                        ops.append((OP_FX, [st.intern("veil_clear"), st.intern(str(ms))]))
+            elif cname in ("FadeDelete", "Delete"):
+                lname = args[0].strip() if (args and isinstance(args[0], str)) else ""
+                ms = _num(args[1]) if (cname == "FadeDelete" and len(args) > 1) else 0
+                if ms is None:
+                    ms = 300
+                ms = max(0, min(4000, ms))
+                if lname and _is_color_layer(lname):
+                    color_layers.pop(lname, None)
+                    for k in [ck for ck in list(color_layers.keys()) if _match_layer(lname, ck)]:
+                        color_layers.pop(k, None)
+                    ops.append((OP_FX, [st.intern("veil_clear"), st.intern(str(ms))]))
+                elif lname and overlay_layers:
+                    before = list(overlay_layers)
+                    overlay_layers[:] = [(ln, sm) for ln, sm in overlay_layers if not _match_layer(lname, ln)]
+                    if len(overlay_layers) < len(before):
+                        restore = overlay_layers[-1][1] if overlay_layers else base_bg
+                        if restore and restore != last_emitted_bg:
+                            ops.append((OP_CG, [st.intern(restore)]))
+                            last_emitted_bg = restore
+                        ops.append((OP_ZOOM, [st.intern("-1"), st.intern("100"), st.intern("0")]))
+                        ops.append((OP_CAMERA, [st.intern("0"), st.intern("0"), st.intern("0")]))
+            elif cname in ("Transition", "DrawDelete"):
+                ms = _num(args[1]) if len(args) > 1 else 320
+                if ms is None:
+                    ms = 320
+                ms = max(120, min(1800, ms))
+                tkind = ""
+                for a in args:
+                    if isinstance(a, str) and any(k in a.lower() for k in ("slide_", "blind_", "circle_", "zoom_", "mosaic", "noise")):
+                        tkind = _mask_to_trans(a)
+                        if tkind:
+                            break
+                if tkind:
+                    ops.append((OP_TRANSITION, [st.intern(tkind), st.intern(str(ms))]))
+            elif cname == "Scale":
+                lname = args[0].strip() if (args and isinstance(args[0], str)) else ""
+                if lname and _is_visual_bg_layer(lname):
+                    ms = _num(args[1]) if len(args) > 1 else 0
+                    sx = _num(args[2]) if len(args) > 2 else None
+                    if ms is None:
+                        ms = 0
+                    ms = max(0, min(10000, ms))
+                    if sx is not None and 500 <= sx <= 3000:
+                        pct = max(70, min(220, int(round(sx / 10.0))))
+                        ops.append((OP_ZOOM, [st.intern("-1"), st.intern(str(pct)), st.intern(str(ms))]))
+            elif cname == "Move":
+                lname = args[0].strip() if (args and isinstance(args[0], str)) else ""
+                if lname and _is_visual_bg_layer(lname):
+                    ms = _num(args[1]) if len(args) > 1 else 0
+                    mx = _num(args[2]) if len(args) > 2 else None
+                    my = _num(args[3]) if len(args) > 3 else None
+                    if ms is None:
+                        ms = 0
+                    ms = max(0, min(10000, ms))
+                    if mx is not None or my is not None:
+                        dx = max(-64, min(64, int(round((mx or 0) * 0.22))))
+                        dy = max(-42, min(42, int(round((my or 0) * 0.16))))
+                        ops.append((OP_CAMERA, [st.intern(str(dx)), st.intern(str(dy)), st.intern(str(ms))]))
+            elif cname == "Shake":
+                ms = _num(args[1]) if len(args) > 1 else 0
+                ax = abs(_num(args[2]) or 0) if len(args) > 2 else 0
+                ay = abs(_num(args[3]) or 0) if len(args) > 3 else 0
+                amp = max(ax, ay)
+                if ms is None or ms <= 0 or amp <= 0:
+                    ops.append((OP_SHAKE, [st.intern("0"), st.intern("0")]))
+                else:
+                    clamped_ms = min(2200, ms)
+                    clamped_amp = max(2, min(18, amp))
+                    ops.append((OP_SHAKE, [st.intern(str(clamped_amp)), st.intern(str(clamped_ms))]))
             elif cname in ("St", "CreateSt", "OnBG"):
                 slot_code = "C"
                 if args and isinstance(args[0], str) and args[0].upper() in _SLOT_X_MAP:
