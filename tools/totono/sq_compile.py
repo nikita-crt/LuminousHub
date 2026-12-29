@@ -61,9 +61,36 @@ OP_ON_GLOBAL_FLAG = 19
 OP_IF = 20
 OP_JUMP = 21
 OP_FLASH = 22
+OP_CAMERA = 27
+OP_TONE = 28
 OP_PHONE = 29
 OP_META_SET = 30
 OP_META_CLEAR = 31
+OP_SHAKE = 32
+OP_ZOOM = 33
+OP_FX = 34
+OP_TRANSITION = 35
+
+
+def _transition_kind_from_mask(mask_name: str) -> str:
+    m = mask_name.lower()
+    if "eye" in m:
+        return "eyelid"
+    if "circle" in m:
+        return "circle"
+    if "mosaic" in m:
+        return "mosaic"
+    if "noiz" in m or "noise" in m:
+        return "noise"
+    if "slide" in m:
+        if "up" in m or "_u" in m:
+            return "slide_u"
+        if "down" in m or "_d" in m:
+            return "slide_d"
+        if "left" in m or "_l" in m:
+            return "slide_l"
+        return "slide_r"
+    return "noise"
 
 # Verified real SET transitions from Squirrel 3.0 bytecode disassembly of Totono's script.npk:
 #   - 0_boot_start:StartBoot computes: saveload_lock = (!complete && c_route && !about_save)
@@ -746,6 +773,115 @@ def compile_scene(
                 raw_owner = str(args[0]) if args else ""
                 mode = "miyuki" if "美雪" in raw_owner else "aoi"
                 ops.append((OP_PHONE, [st.intern(mode)]))
+            elif cname == "Move":
+                target = str(args[0]) if args else ""
+                if ("背景" in target or "BG" in target.upper()) and len(args) >= 4:
+                    ms = int(args[1]) if isinstance(args[1], (int, float)) and not isinstance(args[1], bool) else 0
+                    tx = int(args[2]) if isinstance(args[2], (int, float)) and not isinstance(args[2], bool) else 512
+                    ty = int(args[3]) if isinstance(args[3], (int, float)) and not isinstance(args[3], bool) else 288
+                    if 150 <= ms <= 25000:
+                        dx = max(-24, min(24, int((tx - 512) * 0.045)))
+                        dy = max(-20, min(20, int((ty - 288) * 0.06)))
+                        ops.append((OP_CAMERA, [st.intern(str(dx)), st.intern(str(dy)), st.intern(str(min(ms, 8000)))]))
+            elif cname in ("CreateColorEXadd", "CreateColorSPadd", "CreateColorEX", "CreateColorSP"):
+                col = ""
+                for a in args:
+                    if isinstance(a, str) and a.upper() in ("WHITE", "BLACK", "RED"):
+                        col = a.upper()
+                        break
+                if col == "WHITE":
+                    ops.append((OP_FLASH, [st.intern("white"), st.intern("1200")]))
+                elif col == "RED":
+                    ops.append((OP_FLASH, [st.intern("red"), st.intern("650")]))
+                elif col == "BLACK":
+                    ops.append((OP_FLASH, [st.intern("black"), st.intern("900")]))
+            elif cname == "Shake":
+                nums = [int(a) for a in args if isinstance(a, (int, float)) and not isinstance(a, bool)]
+                amp = 6
+                ms = 420
+                if nums:
+                    amp = max(2, min(14, abs(nums[0]) // 2 if abs(nums[0]) > 14 else max(3, abs(nums[0]))))
+                if len(nums) >= 2 and nums[1] >= 50:
+                    ms = min(2500, nums[1])
+                ops.append((OP_SHAKE, [st.intern(str(amp)), st.intern(str(ms))]))
+            elif cname == "Scale":
+                nums = [int(a) for a in args if isinstance(a, (int, float)) and not isinstance(a, bool)]
+                ms = 700
+                to_pct = 112
+                if len(nums) >= 1 and 50 <= nums[0] <= 2000:
+                    ms = nums[0]
+                if len(nums) >= 2 and 50 <= nums[1] <= 300:
+                    to_pct = nums[1]
+                # -1 sentinel: continue smoothly from the engine's current zoom level
+                from_pct = -1
+                ops.append((OP_ZOOM, [st.intern(str(from_pct)), st.intern(str(to_pct)), st.intern(str(ms))]))
+            elif cname == "MoveCameraN2":
+                # MoveCameraN2(target, ms, tx, ty, scale_permille, ease, ...)
+                ms = args[1] if len(args) >= 2 and isinstance(args[1], (int, float)) and not isinstance(args[1], bool) else 800
+                tx = args[2] if len(args) >= 3 and isinstance(args[2], (int, float)) and not isinstance(args[2], bool) else 0
+                ty = args[3] if len(args) >= 4 and isinstance(args[3], (int, float)) and not isinstance(args[3], bool) else 0
+                sc = args[4] if len(args) >= 5 and isinstance(args[4], (int, float)) and not isinstance(args[4], bool) else 0
+                dur = max(80, min(8000, int(ms)))
+                dx = max(-24, min(24, int(tx * 0.045)))
+                dy = max(-20, min(20, int(ty * 0.015)))
+                ops.append((OP_CAMERA, [st.intern(str(dx)), st.intern(str(dy)), st.intern(str(dur))]))
+                if 500 <= sc <= 3000:
+                    to_pct = max(50, min(300, int(round(sc / 10.0))))
+                    ops.append((OP_ZOOM, [st.intern("-1"), st.intern(str(to_pct)), st.intern(str(dur))]))
+                elif sc == 0 and ms >= 500:
+                    ops.append((OP_ZOOM, [st.intern("-1"), st.intern("100"), st.intern(str(dur))]))
+            elif cname == "GameFilterTes":
+                mode = str(args[0]) if args else ""
+                if mode == "StartIn":
+                    ops.append((OP_FX, [st.intern("crt_on"), st.intern("0")]))
+                elif mode in ("DeleteIn", "DeleteOut", "DeleteZeroIn"):
+                    ops.append((OP_FX, [st.intern("crt_off"), st.intern("0")]))
+            elif cname == "RecoFilter":
+                ops.append((OP_TONE, [st.intern("sepia")]))
+            elif cname == "RecoFilterDelete":
+                ops.append((OP_TONE, [st.intern("")]))
+            elif cname == "MetaSceneStart":
+                ops.append((OP_FX, [st.intern("meta_loading"), st.intern("1300")]))
+                ops.append((OP_FX, [st.intern("retro_on"), st.intern("0")]))
+            elif cname == "MetaSceneChange":
+                phase = str(args[0]) if args else ""
+                ms = 900
+                for a in args:
+                    if isinstance(a, (int, float)) and not isinstance(a, bool) and a >= 100:
+                        ms = min(2500, int(a))
+                        break
+                if phase == "Close":
+                    ops.append((OP_FX, [st.intern("meta_loading"), st.intern(str(ms))]))
+            elif cname in ("MetaSceneChangeDelete", "MetaSceneEnd"):
+                ops.append((OP_FX, [st.intern("retro_off"), st.intern("0")]))
+            elif cname == "WorldReCreateAccess":
+                ms = 2000
+                for a in args:
+                    if isinstance(a, (int, float)) and not isinstance(a, bool) and a >= 200:
+                        ms = min(3000, int(a))
+                        break
+                ops.append((OP_FX, [st.intern("meta_loading"), st.intern(str(ms))]))
+                ops.append((OP_SHAKE, [st.intern("6"), st.intern("420")]))
+            elif cname == "WorldReCreateNoizSet":
+                ops.append((OP_FX, [st.intern("crt_on"), st.intern("0")]))
+            elif cname == "WorldReCreateNoiz":
+                ops.append((OP_TRANSITION, [st.intern("noise"), st.intern("360")]))
+                ops.append((OP_SHAKE, [st.intern("4"), st.intern("280")]))
+            elif cname == "WorldReCreateNoizDelete":
+                ops.append((OP_FX, [st.intern("crt_off"), st.intern("0")]))
+            elif cname == "Transition":
+                mask_str = ""
+                ms = 480
+                for a in args:
+                    if isinstance(a, str) and ("cg/" in a.lower() or "slide" in a.lower() or "noiz" in a.lower() or "mosaic" in a.lower() or "circle" in a.lower() or "eye" in a.lower()):
+                        mask_str = a
+                        break
+                for a in args:
+                    if isinstance(a, (int, float)) and not isinstance(a, bool) and 80 <= a <= 4000:
+                        ms = int(a)
+                        break
+                kind = _transition_kind_from_mask(mask_str)
+                ops.append((OP_TRANSITION, [st.intern(kind), st.intern(str(ms))]))
             elif cname in ("CreateVoice", "SetVoice", "CreateVOICESE"):
                 for a in args:
                     if isinstance(a, str):

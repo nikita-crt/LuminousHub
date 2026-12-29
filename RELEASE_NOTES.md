@@ -1,3 +1,10 @@
+## v0.1.25
+
+- Synced bundled `tools/totono/sq_compile.py` with **`YouMeAndLuminous v0.3.11`** (decoupled `crt_on`/`crt_off` vs `retro_on`/`retro_off`, continuous `Scale` zoom chaining with `-1` sentinel, and real `MoveCameraN2` argument parsing).
+- Synced `APP_VERSION` to **`0.1.25`**.
+
+---
+
 ## v0.1.24
 
 - **Critical fix:** added missing `import sys` in `luminous_hub.py` that caused **`Rebuild Scripts`** to crash with `NameError: name 'sys' is not defined`.
