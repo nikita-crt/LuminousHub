@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.16"
+APP_VERSION = "0.1.17"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -681,18 +681,42 @@ def launch_gui() -> int:
                     root.after(0, lambda err=str(e): messagebox.showerror("Hub Update Failed", err))
                     return
 
-            if getattr(sys, "frozen", False) and os.name == "nt" and assets.get("LuminousHub.exe"):
+            if getattr(sys, "frozen", False) and os.name == "nt" and assets.get("LuminousHub-Windows.zip"):
                 try:
-                    dl_url = assets["LuminousHub.exe"]
-                    exe_path = Path(sys.executable)
-                    new_path = exe_path.with_name(f"LuminousHub-{tag}.exe")
-                    root.after(0, lambda: status_var.set(f"Downloading LuminousHub {tag}.exe..."))
+                    import shutil
+                    import subprocess
+                    import tempfile
+                    import zipfile
+
+                    dl_url = assets["LuminousHub-Windows.zip"]
+                    exe_path = Path(sys.executable).resolve()
+                    app_dir = exe_path.parent
+                    tmp_dir = Path(tempfile.mkdtemp(prefix="lhub_upd_"))
+                    zip_path = tmp_dir / "LuminousHub-Windows.zip"
+                    root.after(0, lambda: status_var.set(f"Downloading Luminous Hub {tag} for Windows..."))
                     req2 = Request(dl_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
-                    with urlopen(req2, timeout=60, context=_make_ssl_context()) as r2:
-                        new_path.write_bytes(r2.read())
+                    with urlopen(req2, timeout=120, context=_make_ssl_context()) as r2:
+                        zip_path.write_bytes(r2.read())
+                    extract_dir = tmp_dir / "extract"
+                    with zipfile.ZipFile(zip_path, "r") as zf:
+                        zf.extractall(extract_dir)
+                    new_dir = extract_dir / "LuminousHub"
+                    if not new_dir.is_dir():
+                        new_dir = extract_dir
+                    bat_path = tmp_dir / "apply_update.bat"
+                    bat_path.write_text(
+                        "@echo off\n"
+                        "ping 127.0.0.1 -n 2 > nul\n"
+                        f'robocopy "{new_dir}" "{app_dir}" /E /MOVE /R:5 /W:1 > nul\n'
+                        f'start "" "{exe_path}"\n'
+                        f'rmdir /s /q "{tmp_dir}" > nul 2>&1\n',
+                        encoding="utf-8",
+                    )
+                    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                    subprocess.Popen(["cmd", "/c", str(bat_path)], creationflags=flags, close_fds=True)
                     root.after(0, lambda: (
-                        status_var.set(f"Saved {new_path.name} next to this app."),
-                        messagebox.showinfo("Luminous Hub", f"Downloaded {tag} as:\n{new_path}"),
+                        status_var.set(f"Installing Luminous Hub {tag}... restarting."),
+                        root.destroy(),
                     ))
                     return
                 except Exception as e:

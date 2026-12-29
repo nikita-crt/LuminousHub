@@ -1,3 +1,9 @@
+## v0.1.17
+
+- Fixed **`Update Hub`** on Windows to **self-update in place** from `LuminousHub-Windows.zip` and restart automatically — no longer opens GitHub in the browser.
+
+---
+
 ## v0.1.16
 
 - Extended **`Rebuild Scripts`** to support **`LuminousDead` (`Dead Days`)** standalone on Windows and Linux (bundled `tools/dead/`).
