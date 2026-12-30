@@ -1,3 +1,10 @@
+## v0.2.1
+
+- Updated `README.md` Luminous Series table for **`LuminousRabbit v1.9.29`** (*Yosuga no Sora*) and **`LuminousRabbits v0.1.25`** (*Haruka na Sora*) — fixes ghost characters across `B*` location cuts and 4:3 sprite framing.
+- Synced `APP_VERSION` to **`0.2.1`**.
+
+---
+
 ## v0.2.0
 
 - **Critical Windows & Linux packaging fix (`build.yml`, `packaging/appimage/build.sh`):** added **`zstandard`** (`--collect-all zstandard`) to both Windows `.exe` and Linux `.AppImage` builds so in-process **`Rebuild Scripts`** for *Totono* and *Muramasa* works reliably on all zstd-compressed NPK3 archives.
