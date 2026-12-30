@@ -55,8 +55,74 @@ def read_gtb_entries(gtb_path: Path, gpk_size: int) -> List[GpkEntry]:
     return entries
 
 
+def _decode_nnn_rle_bmp(raw: bytes, mode_mask: bool = False) -> Optional[Image.Image]:
+    """Decode System-nnn CPicture::LoadMask / LoadPackedDWQData (8-bit RLE zero-run + row XOR BMP)."""
+    if len(raw) < 54 or raw[:2] != b"BM":
+        return None
+    bi_w, bi_h = struct.unpack_from("<ii", raw, 18)
+    w, h = abs(bi_w), abs(bi_h)
+    bi_clr_used = struct.unpack_from("<I", raw, 46)[0]
+    pal_cnt = bi_clr_used if bi_clr_used > 0 else 256
+    pal_off = 54
+    data_off = pal_off + pal_cnt * 4
+    if w <= 0 or h <= 0 or data_off > len(raw):
+        return None
+
+    # Build palette lookup: mask uses R channel ('L'), packed 8-bit color uses RGB (BGRX).
+    if mode_mask:
+        lut = [raw[pal_off + c * 4 + 2] for c in range(pal_cnt)]
+    else:
+        lut_rgb = [(raw[pal_off + c * 4 + 2], raw[pal_off + c * 4 + 1], raw[pal_off + c * 4]) for c in range(pal_cnt)]
+
+    old = bytearray(w)
+    unpack = bytearray(w)
+    out = bytearray(w * h) if mode_mask else bytearray(w * h * 3)
+    ptr = data_off
+    n = len(raw)
+
+    for j in range(h):
+        xp = 0
+        while xp < w:
+            if ptr >= n:
+                return None
+            c = raw[ptr]
+            ptr += 1
+            if c != 0:
+                unpack[xp] = c
+                xp += 1
+            else:
+                if ptr >= n:
+                    return None
+                ln = raw[ptr]
+                ptr += 1
+                end = min(w, xp + ln)
+                while xp < end:
+                    unpack[xp] = 0
+                    xp += 1
+        row_off = j * w
+        if mode_mask:
+            for i in range(w):
+                v = unpack[i] ^ old[i]
+                old[i] = v
+                out[row_off + i] = lut[v] if v < pal_cnt else 0
+        else:
+            o3 = row_off * 3
+            for i in range(w):
+                v = unpack[i] ^ old[i]
+                old[i] = v
+                r, g, b = lut_rgb[v] if v < pal_cnt else (0, 0, 0)
+                idx3 = o3 + i * 3
+                out[idx3] = r
+                out[idx3 + 1] = g
+                out[idx3 + 2] = b
+
+    if mode_mask:
+        return Image.frombytes("L", (w, h), bytes(out))
+    return Image.frombytes("RGB", (w, h), bytes(out))
+
+
 def decode_gpk_image(raw: bytes) -> Optional[Image.Image]:
-    """Decode one raw GPK entry (64-byte header + BMP / BMP+MASK / JPEG)."""
+    """Decode one raw GPK entry (64-byte header + BMP / BMP+MASK / JPEG+MASK / PACKBMP+MASK)."""
     if len(raw) < 68:
         return None
     hdr = raw[:64]
@@ -71,7 +137,11 @@ def decode_gpk_image(raw: bytes) -> Optional[Image.Image]:
             ch_r, ch_g, ch_b = im_rgb.split()
             im_rgb = Image.merge("RGB", (ch_b, ch_g, ch_r)).transpose(Image.Transpose.FLIP_TOP_BOTTOM).convert("RGBA")
             mask_raw = payload[rgb_sz:]
-            if len(mask_raw) >= 14 and mask_raw[:2] == b"BM":
+            if len(mask_raw) >= 54 and mask_raw[:2] == b"BM":
+                im_mask = _decode_nnn_rle_bmp(mask_raw, mode_mask=True)
+                if im_mask is not None and im_mask.size == im_rgb.size:
+                    im_rgb.putalpha(im_mask)
+                    return im_rgb
                 try:
                     im_mask = Image.open(io.BytesIO(mask_raw)).convert("L").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
                     if im_mask.size == im_rgb.size:
@@ -122,9 +192,41 @@ def decode_gpk_image(raw: bytes) -> Optional[Image.Image]:
                         visited[(y + 1) * w + x] = 1
                         stack.append((x, y + 1))
             return im_rgb
+        if b"PACKTYPE=7A" in hdr:
+            rgb_sz = struct.unpack_from("<I", hdr, 0x20)[0]
+            if 0 < rgb_sz <= len(payload):
+                im_rgb = Image.open(io.BytesIO(payload[:rgb_sz])).convert("RGBA")
+                mask_raw = payload[rgb_sz:]
+                if len(mask_raw) >= 54 and mask_raw[:2] == b"BM":
+                    im_mask = _decode_nnn_rle_bmp(mask_raw, mode_mask=True)
+                    if im_mask is not None and im_mask.size == im_rgb.size:
+                        im_rgb.putalpha(im_mask)
+                return im_rgb
+        if b"PACKTYPE=3A" in hdr:
+            rgb_sz = struct.unpack_from("<I", hdr, 0x20)[0]
+            if 0 < rgb_sz <= len(payload):
+                rgb_part = payload[:rgb_sz]
+                im_rgb = _decode_nnn_rle_bmp(rgb_part, mode_mask=False)
+                if im_rgb is None:
+                    try:
+                        im_rgb = Image.open(io.BytesIO(rgb_part)).convert("RGB")
+                    except Exception:
+                        return None
+                im_rgba = im_rgb.convert("RGBA")
+                mask_raw = payload[rgb_sz:]
+                if len(mask_raw) >= 54 and mask_raw[:2] == b"BM":
+                    im_mask = _decode_nnn_rle_bmp(mask_raw, mode_mask=True)
+                    if im_mask is not None and im_mask.size == im_rgba.size:
+                        im_rgba.putalpha(im_mask)
+                return im_rgba
         if b"PACKTYPE=5" in hdr or payload[:3] == b"\xff\xd8\xff":
             return Image.open(io.BytesIO(payload)).convert("RGB")
-        if payload[:2] == b"BM" or payload[:8] == b"\x89PNG\r\n\x1a\n":
+        if payload[:2] == b"BM":
+            im = Image.open(io.BytesIO(payload)).convert("RGB")
+            # System-nnn uncompressed BMPs (PACKTYPE=0) are stored top-down in BGR byte order.
+            ch_r, ch_g, ch_b = im.split()
+            return Image.merge("RGB", (ch_b, ch_g, ch_r)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        if payload[:8] == b"\x89PNG\r\n\x1a\n":
             return Image.open(io.BytesIO(payload)).convert("RGB")
         # Fallback: let Pillow try directly.
         return Image.open(io.BytesIO(payload)).convert("RGB")

@@ -39,8 +39,21 @@ def _save_bg(raw: bytes, dst: Path) -> bool:
     if im is None:
         return False
     rgb = im.convert("RGB")
-    if rgb.size != (PSP_W, PSP_H):
-        rgb = rgb.resize((PSP_W, PSP_H), Image.Resampling.LANCZOS)
+    w, h = rgb.size
+    if w <= 0 or h <= 0:
+        return False
+    # Standard 4:3 BGs/CGs (800x600) -> 368x272 (16px GU stride aligned, halves pow2 VRAM vs 480x272).
+    # Non-4:3 panning/tall/wide BGs/CGs -> preserve exact aspect ratio within PSP GU 512x512 limit.
+    aspect = w / float(h)
+    if abs(aspect - (4.0 / 3.0)) < 0.05:
+        target = (368, 272)
+    else:
+        scale = min(512.0 / w, 512.0 / h, 1.0)
+        nw = max(16, round(w * scale))
+        nh = max(16, round(h * scale))
+        target = (min(512, nw), min(512, nh))
+    if rgb.size != target:
+        rgb = rgb.resize(target, Image.Resampling.LANCZOS)
     rgb.save(dst, format="PNG", optimize=False)
     return True
 
@@ -134,7 +147,7 @@ def build_bgm(wgq_dir: Path, out_bgm: Path) -> Set[str]:
     return known
 
 
-def build_se(se_dir: Path, out_se: Path, tmp_dir: Path) -> Set[str]:
+def build_se(se_dir: Path, out_se: Path, tmp_dir: Path, workers: int = 8) -> Set[str]:
     out_se.mkdir(parents=True, exist_ok=True)
     known: Set[str] = set()
     if not se_dir.is_dir():
@@ -142,6 +155,7 @@ def build_se(se_dir: Path, out_se: Path, tmp_dir: Path) -> Set[str]:
     ffmpeg = shutil.which("ffmpeg")
     wdir = tmp_dir / "se_wav"
     wdir.mkdir(parents=True, exist_ok=True)
+    jobs: List[Tuple[Path, Path]] = []
     for p in sorted(se_dir.glob("*.vaw")):
         stem = p.stem.lower()
         known.add(stem)
@@ -153,10 +167,18 @@ def build_se(se_dir: Path, out_se: Path, tmp_dir: Path) -> Set[str]:
             continue
         src_wav = wdir / f"{stem}.wav"
         src_wav.write_bytes(wav)
-        subprocess.run(
-            [ffmpeg, "-y", "-v", "error", "-i", str(src_wav), "-c:a", "libvorbis", "-q:a", "3", str(dst)],
-            check=False,
-        )
+        jobs.append((src_wav, dst))
+    if jobs and ffmpeg:
+        def _conv_se(pair: Tuple[Path, Path]) -> None:
+            src_wav, dst = pair
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-i", str(src_wav), "-c:a", "libvorbis", "-q:a", "3", str(dst)],
+                check=False,
+            )
+
+        print(f"Converting {len(jobs)} SE clips ({workers} threads)...")
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+            list(ex.map(_conv_se, jobs))
     shutil.rmtree(wdir, ignore_errors=True)
     return known
 
@@ -199,6 +221,21 @@ def _read_xtx_ids(path: Path) -> List[str]:
     return out
 
 
+def _emit_082_route_dispatch(ops: List[Tuple[int, List[int]]], st: spt_compile.StrTab) -> None:
+    """Append sys.spt's Day 8 -> Akane/Aoi/Kiika route dispatch using live var[0x149]."""
+    branches = [
+        ("rpn:v149,v12c,==", "cl_akane"),
+        ("rpn:v149,v12d,==", "cl_aoi"),
+        ("rpn:v149,v12e,==", "cl_kiika"),
+    ]
+    for cond, tgt in branches:
+        if_idx = len(ops)
+        ops.append((spt_compile.OP_IF, [st.intern(cond), st.intern("0")]))
+        ops.append((spt_compile.OP_CHANGE, [st.intern(tgt)]))
+        ops[if_idx] = (spt_compile.OP_IF, [st.intern(cond), st.intern(str(len(ops)))])
+    ops.append((spt_compile.OP_CHANGE, [st.intern("cl_akane")]))
+
+
 def build_scripts(
     spt_dir: Path,
     out_scripts: Path,
@@ -212,22 +249,31 @@ def build_scripts(
     out_scripts.mkdir(parents=True, exist_ok=True)
     bgm_list = _read_xtx_ids(spt_dir / "bgmlist.xtx")
     se_list = _read_xtx_ids(spt_dir / "selist.xtx")
+    sys_path = spt_dir / "sys.spt"
+    sys_init_vars = spt_compile.extract_sys_init_vars(sys_path.read_bytes()) if sys_path.is_file() else []
     available = [s for s in STORY_ORDER if (spt_dir / f"{s}.spt").is_file()]
+    route_endings = {"akane", "aoi", "kiika", "yamiko", "yuka", "yuka2"}
     totals = {
         "scenarios": 0, "lines": 0, "voices": 0, "bgs": 0, "cgs": 0,
         "chars": 0, "bgm": 0, "se": 0, "choices": 0,
     }
     order: List[str] = []
     for i, sid in enumerate(available):
-        nxt = available[i + 1] if i + 1 < len(available) else None
+        if sid in route_endings or sid == "082":
+            nxt = None
+        else:
+            nxt = f"cl_{available[i + 1]}" if i + 1 < len(available) else None
         raw = (spt_dir / f"{sid}.spt").read_bytes()
+        iv = sys_init_vars if sid in ("op1", "01") else None
         res = spt_compile.compile_spt(
             raw, known_bgs, known_cgs, char_map, known_bgm, known_se, known_voices, nxt,
-            bgm_list=bgm_list, se_list=se_list,
+            bgm_list=bgm_list, se_list=se_list, init_vars=iv,
         )
         if res is None:
             continue
         ops, st, stats = res
+        if sid == "082":
+            _emit_082_route_dispatch(ops, st)
         out_name = f"cl_{sid}"
         (out_scripts / f"{out_name}.lrvn").write_bytes(spt_compile.encode_lrvn(ops, st))
         order.append(out_name)
@@ -296,7 +342,7 @@ def main() -> int:
     print(f"      BGM={len(known_bgm)}, OST titles mapped={n_titles}")
 
     print("[3/5] Converting SE (vaw/se/*.vaw -> se/*.ogg)...")
-    known_se = build_se(g / "vaw" / "se", out / "se", tmp)
+    known_se = build_se(g / "vaw" / "se", out / "se", tmp, args.workers)
     print(f"      SE={len(known_se)}")
 
     if not args.skip_voices:

@@ -30,6 +30,7 @@ OP_STOP_BGM = 8
 OP_SE = 9
 OP_BLACKOUT = 11
 OP_CHANGE = 12
+OP_WAIT = 13
 OP_ADD_SELECT = 16
 OP_START_SELECT = 17
 OP_ON_FLAG = 18
@@ -40,7 +41,10 @@ OP_CAMERA = 27
 OP_TONE = 28
 OP_SHAKE = 32
 OP_ZOOM = 33
+OP_FX = 34
 OP_TRANSITION = 35
+OP_SET_VAR = 36
+OP_END = 37
 
 SAFE_LEAD = "abdefghijklmnopqrstuvwxyz"  # excludes 'c' for 4-char char_slot_key()
 ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
@@ -110,6 +114,7 @@ def clean_str(s: str) -> str:
         .replace("\u3000", " ")
         .replace("\u300c", '"')
         .replace("\u300d", '"')
+        .replace("\uff1f", "?")
         .replace("\r", " ")
         .replace("\n", " ")
     )
@@ -141,7 +146,7 @@ def _resolve_bgm_key(raw_key: str, known_bgm: Set[str]) -> str:
     base = k.replace("gsstxt", "gss")
     if base in known_bgm:
         return base
-    for cand in (f"{base}_1", f"{base}_2"):
+    for cand in (f"{base}_2", f"{base}_1"):
         if cand in known_bgm:
             return cand
     return ""
@@ -151,9 +156,9 @@ def _split_speaker_and_line(raw_msg: str) -> Tuple[str, str]:
     """Split System-nnn 'Speaker\\r\\nDialogue' messages into (speaker, line)."""
     parts = [p.strip() for p in re.split(r"\r?\n", raw_msg) if p.strip()]
     if len(parts) >= 2:
-        first = clean_str(parts[0])
-        if 1 <= len(first) <= 22 and not first.startswith(('"', "'", "(")):
-            if all(ord(c) < 128 for c in first) and re.fullmatch(r"[A-Za-z][A-Za-z0-9 .'\-?]{0,21}", first):
+        first = clean_str(parts[0]).replace("の母", "'s Mother").replace("の父", "'s Father")
+        if 1 <= len(first) <= 26 and not first.startswith(('"', "'", "(")):
+            if all(ord(c) < 128 for c in first) and re.fullmatch(r"[A-Za-z0-9?][A-Za-z0-9 .'\-?:]{0,25}", first):
                 return first, clean_str(" ".join(parts[1:]))
     cleaned = clean_str(raw_msg)
     ms = SPEAKER_RE.match(cleaned)
@@ -205,12 +210,20 @@ def _coalesce_beat_ops(ops: List[Tuple[int, List[int]]]) -> List[Tuple[int, List
                 if args[0] not in seen_se and len(seen_se) < 2:
                     seen_se.add(args[0])
                     other.append((op, args))
-            elif op in (OP_FLASH, OP_BLACKOUT, OP_SHAKE, OP_ZOOM, OP_TRANSITION, OP_CAMERA, OP_TONE):
+            elif op in (OP_FLASH, OP_SHAKE, OP_ZOOM, OP_TRANSITION, OP_CAMERA, OP_TONE):
                 if op not in seen_fx:
                     seen_fx.add(op)
                     other.append((op, args))
+            elif op == OP_BLACKOUT:
+                # Only keep blackout if no subsequent OP_CG replaces it in the same beat.
+                if OP_BLACKOUT not in seen_fx:
+                    seen_fx.add(OP_BLACKOUT)
+                    other.append((op, args))
             else:
                 other.append((op, args))
+        # A BG/CG loaded in the same beat supersedes any prior blackout wipe (prevents op1 pitch-black beats).
+        if last_cg is not None:
+            other = [(op, a) for op, a in other if op != OP_BLACKOUT]
         if last_cg is not None:
             out.append((OP_CLEAR_CHAR, []))
             out.extend(cg_seq)
@@ -222,7 +235,8 @@ def _coalesce_beat_ops(ops: List[Tuple[int, List[int]]]) -> List[Tuple[int, List
         beat.clear()
 
     for op, args in ops:
-        if op in (OP_TEXT, OP_HITRET, OP_START_SELECT, OP_ADD_SELECT, OP_CHANGE, OP_ON_FLAG, OP_IF, OP_JUMP):
+        if op in (OP_TEXT, OP_HITRET, OP_START_SELECT, OP_ADD_SELECT, OP_CHANGE, OP_ON_FLAG, OP_IF, OP_JUMP,
+                  OP_SET_VAR, OP_END, OP_WAIT):
             flush_beat()
             out.append((op, args))
         else:
@@ -267,6 +281,103 @@ def _parse_if_flag(w: Tuple[int, ...]) -> Optional[Tuple[str, int, int]]:
     return None
 
 
+_RPN_OPS = {
+    0xA500003D: "==",
+    0xA5000021: "!=",
+    0xA400003C: "<",
+    0xA500003C: "<=",
+    0xA400003E: ">",
+    0xA500003E: ">=",
+    0xA3000026: "&&",
+    0xA300007C: "||",
+    0xA000002B: "+",
+    0xA000002D: "-",
+}
+
+
+def _tok_to_rpn(x: int) -> Optional[str]:
+    hi = x & 0xFF000000
+    if hi == 0x80000000:
+        return f"v{x & 0xFFFF:x}"
+    if hi == 0x90000000:
+        return str(x & 0xFFFFFF)
+    return _RPN_OPS.get(x)
+
+
+def _compile_assign_rpn(w: Tuple[int, ...]) -> Optional[str]:
+    """Compile any System-nnn cmd=5 assignment into '<hex_vid>=<rpn>' / '+=' / '-='."""
+    if len(w) < 8 or w[3] != 0xA0000000:
+        return None
+    n = w[4]
+    if n < 3 or 5 + n > len(w):
+        return None
+    expr = w[5 : 5 + n]
+    if (expr[0] & 0xFF000000) != 0x80000000:
+        return None
+    vid = expr[0] & 0xFFFF
+    op = expr[-1]
+    rhs = expr[1:-1]
+    if not rhs:
+        return None
+    toks: List[str] = []
+    for x in rhs:
+        t = _tok_to_rpn(x)
+        if t is None:
+            return None
+        toks.append(t)
+    if op == 0xA000003D:
+        return f"{vid:x}=" + ",".join(toks)
+    if op == 0xA200002B:
+        return f"{vid:x}+=" + ",".join(toks)
+    if op == 0xA200002D:
+        return f"{vid:x}-=" + ",".join(toks)
+    return None
+
+
+def _compile_if_rpn(w: Tuple[int, ...]) -> Optional[str]:
+    """Compile any System-nnn IF/ELSIF RPN expression into 'rpn:...'."""
+    if len(w) < 8 or w[3] != 0xA0000000:
+        return None
+    n = w[4]
+    if n < 3 or 5 + n > len(w):
+        return None
+    toks: List[str] = []
+    for x in w[5 : 5 + n]:
+        t = _tok_to_rpn(x)
+        if t is None:
+            return None
+        toks.append(t)
+    return "rpn:" + ",".join(toks)
+
+
+def extract_sys_init_vars(raw: bytes) -> List[str]:
+    """Extract System-nnn initial variable assignments from sys.spt."""
+    if len(raw) < 80:
+        return []
+    dec = decode_spt(raw)
+    if b"SPTHEADER" not in dec[:64]:
+        return []
+    hdr = struct.unpack_from("<20I", dec, 0)
+    code_end = hdr[17] * 4
+    if code_end <= 80 or code_end > len(dec):
+        return []
+    out: List[str] = []
+    pos = 0
+    while pos + 8 <= code_end:
+        n = struct.unpack_from("<I", dec, pos)[0]
+        if n < 2 or n > 512 or pos + n * 4 > len(dec):
+            break
+        w = struct.unpack_from(f"<{n}I", dec, pos)
+        if (w[1] >> 16) != 0x6666:
+            break
+        if (w[1] & 0xFFFF) == 5:
+            spec = _compile_assign_rpn(w)
+            if spec:
+                out.append(spec)
+        pos += n * 4
+    return out
+
+
 def _det_flag_id(var_id: int, val: int) -> int:
     """Deterministic cross-SPT LRVN flag ID for System-nnn (var_id, val)."""
     return 1000 + (var_id & 0x3FF) * 8 + (val & 7)
@@ -283,6 +394,8 @@ def compile_spt(
     next_scenario: Optional[str] = None,
     bgm_list: Optional[List[str]] = None,
     se_list: Optional[List[str]] = None,
+    init_vars: Optional[List[str]] = None,
+    append_ops: Optional[List[Tuple[str, ...]]] = None,
 ) -> Optional[Tuple[List[Tuple[int, List[int]]], StrTab, Dict[str, int]]]:
     if len(raw) < 80:
         return None
@@ -331,6 +444,7 @@ def compile_spt(
     pending_voice = ""
     hitret_id = 1
     last_bgm = ""
+    layer_rect_xy: Dict[int, Tuple[int, int]] = {}
     var_to_flags: Dict[int, Dict[int, int]] = {}
 
     def alloc_flag(var_id: int, val: int) -> int:
@@ -357,8 +471,8 @@ def compile_spt(
         cmd = w[1] & 0xFFFF
         sub = w[2] if len(w) > 2 else 0
 
-        # Print dialogue message (cmd=6, 0x22220001, msg_idx, ...)
-        if cmd == 6 and sub == 0x22220001 and len(w) >= 4:
+        # Print dialogue message: PRINT (0x22220001), LPRINT (0x22220002), APPEND (0x22220003)
+        if cmd == 6 and sub in (0x22220001, 0x22220002, 0x22220003) and len(w) >= 4:
             mi = w[3]
             if mi < len(msgs):
                 raw_msg = msgs[mi]
@@ -374,6 +488,14 @@ def compile_spt(
                 if pending_voice:
                     stats["voices"] += 1
                     pending_voice = ""
+            return
+
+        # DRAW(argc, frames) (cmd=6, 0x22220004): hold standalone CG/title cards visibly
+        if cmd == 6 and sub == 0x22220004 and len(w) >= 5:
+            if any(op_i == OP_CG for op_i, _ in leaf_buf):
+                frames = max(1, min(120, w[4]))
+                if frames >= 8:
+                    emit_ctrl(OP_WAIT, str(min(1800, frames * 16)))
             return
 
         if cmd != 7 or (sub >> 16) != 0x3333:
@@ -414,16 +536,31 @@ def compile_spt(
                     stats["se"] += 1
             return
 
-        # Clear screen / sprites (0x33330011)
+        # PREPAREOVERRAP (0x33330011): saves previous frame for crossfade (do NOT clear sprites!).
         if sub_lo == 0x0011:
+            return
+
+        # CLEARALLEFFECT (0x33330012): clear all active layers/sprites.
+        if sub_lo == 0x0012:
             emit_leaf(OP_CLEAR_CHAR, "")
+            layer_rect_xy.clear()
+            return
+
+        # SETEFFECTRECT (0x33330016, argc=9, layer, dstFrom x,y,w,h, dstTo x,y,w,h)
+        if sub_lo == 0x0016 and len(w) >= 13:
+            lr_idx = w[4]
+            to_x = struct.unpack("<i", struct.pack("<I", w[9]))[0]
+            to_y = struct.unpack("<i", struct.pack("<I", w[10]))[0]
+            layer_rect_xy[lr_idx] = (to_x, to_y)
             return
 
         # Screen FX & transitions (0x33330013, argc, layer, mode, ...)
         if sub_lo == 0x0013 and len(w) >= 6:
             argc = w[3]
+            fx_layer = w[4]
             mode = w[5]
             if argc == 6 and mode == 54 and len(w) >= 10:
+                # EFFECT_FILL (persistent solid fill)
                 frames = max(6, min(90, w[6]))
                 ms = str(frames * 16)
                 cr, cg, cb = w[7] & 0xFF, w[8] & 0xFF, w[9] & 0xFF
@@ -434,7 +571,8 @@ def compile_spt(
                 else:
                     emit_leaf(OP_FLASH, "red" if cr > cg + 40 else "white", ms)
                 stats["fx"] += 1
-            elif mode in (10, 11) and len(w) >= 10:
+            elif mode == 11 and len(w) >= 10:
+                # EFFECT_FADEOUT (fade toward RGB color)
                 frames = max(6, min(90, w[6]))
                 ms = str(frames * 16)
                 cr, cg, cb = w[7] & 0xFF, w[8] & 0xFF, w[9] & 0xFF
@@ -443,37 +581,52 @@ def compile_spt(
                 else:
                     emit_leaf(OP_FLASH, "red" if cr > cg + 40 else "white", ms)
                 stats["fx"] += 1
+            elif mode == 10:
+                # EFFECT_FADEIN fades FROM color TO visible scene (never erase to black!).
+                return
+            elif mode == 17 and len(w) >= 12:
+                # EFFECT_FLASH (real strobe/screen flash: [frames, onTime, offTime, R, G, B])
+                frames = max(6, min(90, w[6]))
+                cr, cg, cb = w[9] & 0xFF, w[10] & 0xFF, w[11] & 0xFF
+                emit_leaf(OP_FLASH, "red" if cr > cg + 40 else "white", str(frames * 16))
+                stats["fx"] += 1
             elif mode == 20 and len(w) >= 10:
+                # EFFECT_LIGHT (additive screen glow)
                 frames = max(8, min(90, w[6]))
                 cr, cg, cb = w[7] & 0xFF, w[8] & 0xFF, w[9] & 0xFF
                 emit_leaf(OP_FLASH, "red" if cr > cg + 40 else "white", str(frames * 16))
                 stats["fx"] += 1
-            elif mode == 8 and len(w) >= 8:
-                dx = struct.unpack("<i", struct.pack("<I", w[6]))[0]
-                dy = struct.unpack("<i", struct.pack("<I", w[7]))[0]
-                amp = max(2, min(14, max(abs(dx), abs(dy)) // 2))
-                emit_leaf(OP_SHAKE, str(amp), "360")
+            elif mode == 8:
+                # EFFECT_TRANS (static layer alpha %, NOT screen shake!)
+                return
+            elif mode == 100 and len(w) >= 9:
+                # EFFECT_HAIKEIYURE (THE REAL SCREEN SHAKE: [frames, ampX, ampY, spdX, spdY, ...])
+                frames = max(8, min(120, w[6]))
+                ax = abs(struct.unpack("<i", struct.pack("<I", w[7]))[0])
+                ay = abs(struct.unpack("<i", struct.pack("<I", w[8]))[0])
+                amp = max(2, min(14, max(ax, ay) // 2))
+                emit_leaf(OP_SHAKE, str(amp), str(frames * 16))
                 stats["fx"] += 1
             elif mode == 52 and len(w) >= 7:
-                frames = max(12, min(100, w[6]))
+                # EFFECT_MOVE -> smooth fade transition (real fade in vn_render.cpp, no mosaic!)
+                frames = max(10, min(90, w[6]))
                 emit_leaf(OP_TRANSITION, "fade", str(frames * 16))
                 stats["fx"] += 1
-            elif mode == 65 and len(w) >= 13:
+            elif mode == 65 and len(w) >= 13 and fx_layer <= 2:
+                # EFFECT_STRETCHBLT: para[3]=w[9]=xEnd, para[5]=w[11]=xStart (fixed swap!)
                 frames = max(8, min(180, w[6]))
-                sx0 = max(60, min(200, w[9]))
-                sx1 = max(60, min(200, w[11]))
-                if sx0 != sx1:
-                    emit_leaf(OP_ZOOM, str(sx0), str(sx1), str(frames * 16))
+                sx_end = max(60, min(200, w[9]))
+                sx_start = max(60, min(200, w[11]))
+                if sx_start != sx_end:
+                    emit_leaf(OP_ZOOM, str(sx_start), str(sx_end), str(frames * 16))
                     stats["fx"] += 1
-            elif mode == 27 and len(w) >= 7:
-                emit_leaf(OP_TRANSITION, "mosaic", "480")
+            elif mode == 55:
+                # EFFECT_OLDFILM -> warm sepia film tone
+                emit_leaf(OP_TONE, "sepia")
                 stats["fx"] += 1
-            elif mode in (55, 29) and len(w) >= 7:
+            elif mode == 29 and len(w) >= 7:
+                # EFFECT_SUNA -> static/noise transition
                 emit_leaf(OP_TRANSITION, "noise", "420")
-                stats["fx"] += 1
-            elif mode == 17 and len(w) >= 7:
-                frames = max(12, min(90, w[6]))
-                emit_leaf(OP_TRANSITION, "slide_l", str(frames * 16))
                 stats["fx"] += 1
             return
 
@@ -493,8 +646,9 @@ def compile_spt(
                     emit_leaf(OP_CG, low)
                     stats["cgs"] += 1
                 elif low in char_map and re.match(r"^ta\d{2}", low):
-                    # Only real standing character sprites (ta01..ta20*); skip ta_* UI/BG/FX overlays.
-                    emit_leaf(OP_CHAR, char_map[low], "0", "0", str(max(1, min(4, layer))))
+                    # Only real standing character sprites (ta01..ta20*); pass real SETEFFECTRECT coords.
+                    rx, ry = layer_rect_xy.get(layer, (0, 0))
+                    emit_leaf(OP_CHAR, char_map[low], str(rx), str(ry), str(max(1, min(4, layer))))
                     stats["chars"] += 1
 
     # Check if valid story table exists (all real System-nnn SPT files have story_cnt >= 2 & story[0] = main()).
@@ -535,6 +689,13 @@ def compile_spt(
             q += 1
         return limit_idx - 1
 
+    if init_vars:
+        # Only initialize System-nnn constants if not yet set (safe on direct chapter jump).
+        guard_idx = emit_ctrl(OP_IF, "rpn:v12c,0,==", "0")
+        for spec in init_vars:
+            emit_ctrl(OP_SET_VAR, spec)
+        ops[guard_idx] = (OP_IF, [st.intern("rpn:v12c,0,=="), st.intern(str(len(ops)))])
+
     if use_story_vm:
         def compile_range(i0: int, i1: int, stack: Set[int], in_case: bool = False) -> None:
             p = i0
@@ -544,8 +705,29 @@ def compile_spt(
                 sub = w[2] if len(w) > 2 else 0
 
                 if cmd == 2 and sub in (0x55560006, 0x55560007):
-                    # EXIT / RET from current story block
+                    # NEXT / RET from current story block
                     break
+
+                if cmd == 2 and sub == 0x5556000B:
+                    # EXIT (real route / bad end termination)
+                    emit_ctrl(OP_END)
+                    p += 1
+                    continue
+
+                if cmd == 2 and sub == 0x55560015 and len(w) >= 4:
+                    # SCRIPTJUMP(str_idx) -> jump to target scenario (e.g. yuka, yamiko, yuka2)
+                    si = w[3]
+                    if 0 <= si < len(strs):
+                        tgt = strs[si].strip().lower()
+                        if tgt:
+                            emit_ctrl(OP_CHANGE, f"cl_{tgt}")
+                    p += 1
+                    continue
+
+                if cmd == 2 and sub == 0x55560016:
+                    # SUBSCRIPT (e.g. _staff credits): skip cleanly until staff scenario is compiled
+                    p += 1
+                    continue
 
                 if cmd == 2 and sub == 0x55560009 and len(w) >= 4:
                     # CALL_STORY(story_id)
@@ -557,22 +739,20 @@ def compile_spt(
                     p += 1
                     continue
 
-                if cmd == 5 and in_case:
-                    av = _parse_assign_var_const(w)
-                    if av is not None:
-                        fid = alloc_flag(av[0], av[1])
-                        emit_ctrl(OP_ON_FLAG, str(fid))
-                    else:
-                        af = _parse_assign_affection(w)
-                        if af is not None:
-                            emit_ctrl(OP_ON_FLAG, str(af))
+                if cmd == 5:
+                    spec = _compile_assign_rpn(w)
+                    if spec is not None:
+                        emit_ctrl(OP_SET_VAR, spec)
                     p += 1
                     continue
 
                 if cmd == 6 and sub == 0x22220006 and len(w) >= 5:
-                    # SELECT(cnt, str_idx_0..str_idx_{cnt-1}) followed by CASE 1..cnt { ... }
+                    # SELECT(cnt, [prompt?,] opt_0..opt_{cnt-1}, ...) followed by CASE 1..cnt { ... }
                     cnt = min(w[3], len(w) - 4, 8)
-                    opts = [clean_str(strs[w[4 + j]]) for j in range(cnt) if 0 <= w[4 + j] < len(strs)]
+                    nargs = len(w) - 4
+                    opt_start = 5 if nargs >= cnt + 5 else 4
+                    opts = [clean_str(strs[w[opt_start + j]]) for j in range(cnt)
+                            if opt_start + j < len(w) and 0 <= w[opt_start + j] < len(strs)]
                     opts = [o for o in opts if o]
                     # Collect subsequent CASE k { ... } blocks
                     cases: List[Tuple[int, int, int]] = []
@@ -604,18 +784,18 @@ def compile_spt(
 
                 if cmd == 2 and sub == 0x55560002:
                     # Parse complete IF { ... } [ELSIF { ... }]... [ELSE { ... }] [ENDIF]
-                    branches: List[Tuple[Optional[Tuple[str, int, int]], int, int]] = []
+                    branches: List[Tuple[Optional[str], int, int]] = []
                     else_range: Optional[Tuple[int, int]] = None
                     q = p
                     while q < i1:
                         _, qw = ins[q]
                         qcmd, qsub = qw[1] & 0xFFFF, qw[2] if len(qw) > 2 else 0
                         if qcmd == 2 and qsub in (0x55560002, 0x55560003) and (q == p or qsub == 0x55560003):
-                            cond = _parse_if_flag(qw)
+                            cond_expr = _compile_if_rpn(qw)
                             q += 1
                             if q < i1 and (ins[q][1][1] & 0xFFFF) == 2 and len(ins[q][1]) > 2 and ins[q][1][2] == 0xA000007B:
                                 close_q = find_matching_brace(q, i1)
-                                branches.append((cond, q + 1, close_q))
+                                branches.append((cond_expr, q + 1, close_q))
                                 q = close_q + 1
                                 continue
                             break
@@ -631,31 +811,15 @@ def compile_spt(
                             q += 1
                         break
 
-                    # Choice-driven OR cross-day route/story flag (0x2bc..0x3ff or route 501..503)!
-                    def cond_to_fid(c: Optional[Tuple[str, int, int]]) -> Optional[int]:
-                        if c is None:
-                            return None
-                        if c[0] == "route":
-                            return c[1]
-                        vid, val = c[1], c[2]
-                        if vid in var_to_flags and val in var_to_flags[vid]:
-                            return var_to_flags[vid][val]
-                        # Persistent choice flags set in earlier days live in 0x2bc..0x320!
-                        if 0x2BC <= vid <= 0x320 and 1 <= val <= 6:
-                            return _det_flag_id(vid, val)
-                        return None
-
-                    is_dynamic_if = any(cond_to_fid(c) is not None for c, _, _ in branches)
-                    if is_dynamic_if:
+                    if any(ce is not None for ce, _, _ in branches):
                         end_jumps: List[int] = []
-                        for cond, b0, b1 in branches:
-                            fid = cond_to_fid(cond)
-                            if fid is None:
+                        for cond_expr, b0, b1 in branches:
+                            if cond_expr is None:
                                 continue
-                            if_idx = emit_ctrl(OP_IF, f"ChkFlagOn({fid})", "0")
+                            if_idx = emit_ctrl(OP_IF, cond_expr, "0")
                             compile_range(b0, b1, stack, in_case=in_case)
                             end_jumps.append(emit_ctrl(OP_JUMP, "0"))
-                            ops[if_idx] = (OP_IF, [st.intern(f"ChkFlagOn({fid})"), st.intern(str(len(ops)))])
+                            ops[if_idx] = (OP_IF, [st.intern(cond_expr), st.intern(str(len(ops)))])
                         if else_range is not None:
                             compile_range(else_range[0], else_range[1], stack, in_case=in_case)
                         flush_leaf()
@@ -663,7 +827,6 @@ def compile_spt(
                         for j_idx in end_jumps:
                             ops[j_idx] = (OP_JUMP, [st.intern(str(end_pc))])
                     else:
-                        # External NG+ clear flag check: take ELSE (authentic fresh playthrough).
                         if else_range is not None:
                             compile_range(else_range[0], else_range[1], stack, in_case=in_case)
                     p = q
@@ -695,6 +858,9 @@ def compile_spt(
 
     if stats["lines"] == 0:
         return None
-    if next_scenario:
+    if append_ops:
+        for aop in append_ops:
+            emit_ctrl(int(aop[0]), *aop[1:])
+    elif next_scenario:
         emit_ctrl(OP_CHANGE, next_scenario)
     return ops, st, stats
