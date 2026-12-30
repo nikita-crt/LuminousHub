@@ -499,10 +499,10 @@ def compile_spt(
 
         # DRAW(argc, frames) (cmd=6, 0x22220004): hold standalone CG/title cards visibly
         if cmd == 6 and sub == 0x22220004 and len(w) >= 5:
-            if any(op_i == OP_CG for op_i, _ in leaf_buf):
-                frames = max(1, min(120, w[4]))
+            if any(op_i in (OP_CG, OP_CHAR) for op_i, _ in leaf_buf):
+                frames = max(1, min(260, w[4]))
                 if frames >= 20:
-                    emit_ctrl(OP_WAIT, str(min(1800, frames * 16)))
+                    emit_ctrl(OP_WAIT, str(min(4200, frames * 16)))
             return
 
         if cmd != 7 or (sub >> 16) != 0x3333:
@@ -618,7 +618,11 @@ def compile_spt(
                 # EFFECT_FLASH (real strobe/screen flash: [frames, onTime, offTime, R, G, B])
                 frames = max(6, min(90, w[6]))
                 cr, cg, cb = w[9] & 0xFF, w[10] & 0xFF, w[11] & 0xFF
-                emit_leaf(OP_FLASH, "red" if cr > cg + 40 else "white", str(frames * 16))
+                if cr <= 20 and cg <= 20 and cb <= 20:
+                    # Dark flash/blink in PC script -> subtle dark fade (never a blinding white flash!)
+                    emit_leaf(OP_TRANSITION, "fade", str(min(480, frames * 16)))
+                else:
+                    emit_leaf(OP_FLASH, "red" if cr > cg + 40 else "white", str(frames * 16))
                 stats["fx"] += 1
             elif mode == 20 and len(w) >= 10:
                 # EFFECT_LIGHT (additive screen glow)
@@ -708,10 +712,11 @@ def compile_spt(
                     emit_leaf(OP_CG, low)
                     last_bg_leaf_idx[layer] = len(leaf_buf) - 1
                     stats["cgs"] += 1
-                elif low in char_map and re.match(r"^ta\d{2}", low):
-                    # Only real standing character sprites (ta01..ta20*); patched by following SETEFFECTRECT.
+                elif low in char_map and (re.match(r"^ta\d{2}", low) or re.match(r"^taopmes\d+", low)):
+                    # Standing sprites (ta01..ta20*) + prologue caption overlays (taopmes01..13, order=12).
                     astem = char_map[low]
-                    emit_leaf(OP_CHAR, astem, "0", "0", str(max(1, min(4, layer))))
+                    ord_val = 12 if low.startswith("taopmes") else max(1, min(4, layer))
+                    emit_leaf(OP_CHAR, astem, "0", "0", str(ord_val))
                     last_char_leaf_idx[layer] = len(leaf_buf) - 1
                     layer_char_id[layer] = astem
                     stats["chars"] += 1

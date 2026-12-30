@@ -64,6 +64,15 @@ def _save_char(raw: bytes, dst: Path) -> bool:
         return False
     rgba = im.convert("RGBA")
     bbox = rgba.getbbox()
+    # Wide caption/title overlays (e.g. taopmes01..13: 800x89) fit inside the 362px 4:3 stage.
+    if rgba.width >= 600 and rgba.height <= 140:
+        scale = 362.0 / rgba.width
+        nw = max(1, round(rgba.width * scale))
+        nh = max(1, round(rgba.height * scale))
+        if (nw, nh) != rgba.size:
+            rgba = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+        rgba.save(dst, format="PNG", optimize=False)
+        return True
     if bbox:
         rgba = rgba.crop((bbox[0], 0, bbox[2], rgba.height))
     scale = min(PSP_H / rgba.height, PSP_W / rgba.width)
