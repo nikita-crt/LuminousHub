@@ -1,3 +1,10 @@
+## v0.1.31
+
+- Documented the **PSP GU 16-pixel texture stride rule** in `PERF_OPTIMIZATION_PROTOCOL.md` (never create `1×N` / `N×1` static `SDL_Texture`s on PSP GU — use 16px-aligned widths or `8–14` solid `fill()` bands to prevent VRAM garbage stripes on real hardware).
+- Updated `README.md` table (`YouMeAndLuminous v0.3.18`, `LuminousMuramasa v0.1.26`) and synced `APP_VERSION` to **`0.1.31`**.
+
+---
+
 ## v0.1.30
 
 - Synced bundled **`tools/totono/sq_compile.py`** with **`YouMeAndLuminous v0.3.17`** (exact PC `function_tt.nut` timings: `2000ms` `meta_loading` + `1000ms` `mosaic` = `3.0s`, `1000ms` `MetaScene` CRT eyelids, and `fx_crt.png` at `80%` alpha).
