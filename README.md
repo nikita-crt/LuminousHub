@@ -8,7 +8,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20CLI-informational)
 ![Language](https://img.shields.io/badge/language-Python%203-3776AB)
-![Version](https://img.shields.io/badge/version-v0.2.5-blue)
+![Version](https://img.shields.io/badge/version-v0.2.6-blue)
 ![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -63,7 +63,7 @@ python3 luminous_hub.py --update-all /run/media/$USER/PSP
 | **[You Me and Luminous](https://github.com/nikita-crt/YouMeAndLuminous)** | *You and Me and Her* (Nitroplus NPK3) | Miyuki Rose / Sakura Daylight | `v0.3.22` |
 | **[Luminous Muramasa](https://github.com/nikita-crt/LuminousMuramasa)** | *Full Metal Daemon Muramasa* (Nitroplus NPK3) | Forged Crimson / Ivory Washi | `v0.1.30` |
 | **[Luminous Clown](https://github.com/nikita-crt/LuminousClown)** | *Gore Screaming Show* (Black Cyc GPK/SPT) | Carnival Crimson / Porcelain Big-Top | `v0.1.28` |
-| **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP, update status & self-update | `v0.2.5` |
+| **[Luminous Hub](https://github.com/nikita-crt/LuminousHub)** | All-in-one PSP `EBOOT.PBP` Updater | Detects PSP, update status & self-update | `v0.2.6` |
 
 ---
 

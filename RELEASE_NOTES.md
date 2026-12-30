@@ -1,3 +1,13 @@
+## v0.2.6
+
+- **PSP SD Card Health Check & FAT32 Repair (`luminous_hub.py`):** added a **`PSP Health`** button in the GUI and `--health <PSP>` (`--repair`) CLI mode covering all 11 ports:
+  - Detects **read-only (`ro`) SD card mounts** (FAT32 dirty bit / filesystem errors) and offers safe one-click repair (`udisksctl unmount` → `pkexec fsck.vfat -a` → `udisksctl mount` on Linux, elevated `chkdsk /f` on Windows) without touching saves or `data/`.
+  - Verifies every installed **`EBOOT.PBP`** (`> 0` bytes, `\x00PBP` magic, table offsets, `\x00PSF` `PARAM.SFO`, `\x7fELF` `DATA.PSP`) and flags **stuck/outdated builds** compared against GitHub Releases.
+  - Verifies `data/scripts/*.lrvn` (`LRVN v1`) headers, `data/voice.pak` (`LRPK`) headers, and free disk space.
+- **Dirty-bit prevention & clear `EROFS` errors (`luminous_hub.py`):** calls `os.sync()` after installing `EBOOT.PBP` and shows a friendly message pointing straight to **`PSP Health`** if the SD card is mounted read-only.
+
+---
+
 ## v0.2.5
 
 - **One-click `Rebuild Scripts` for ALL 11 Luminous Series ports (`luminous_hub.py`, `tools/*/`):** expanded `REBUILD_SUPPORTED` from 4 games to all 11 ports (`LuminousRabbit`, `LuminousRabbits`, `LuminousSong`, `LuminousMilk`, `LuminousProhibited`, `LuminousBlack`, `LuminousAgape`, `LuminousDead`, `YouMeAndLuminous`, `LuminousMuramasa`, `LuminousClown`) using bundled pure-Python compilers — zero Mono, `tlg2png`, or `ffmpeg` required, and never touches saves, images, or `voice.pak`.

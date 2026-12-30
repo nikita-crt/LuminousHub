@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import importlib
 import io
 import json
@@ -33,7 +34,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.2.5"
+APP_VERSION = "0.2.6"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
@@ -1037,19 +1038,240 @@ def fetch_latest_eboot_info(proj: LuminousProject, timeout: float = 10.0) -> dic
     return {"slug": proj.slug, "tag": tag, "eboot_url": eboot_url, "eboot_size": eboot_size}
 
 
+def _sync_disk() -> None:
+    """Flush pending writes on POSIX so FAT32 SD cards don't keep a dirty bit."""
+    try:
+        if hasattr(os, "sync"):
+            os.sync()
+    except OSError:
+        pass
+
+
+def detect_mount_info(psp_game_dir: Path) -> dict:
+    """Inspect mount point, block device, filesystem type, read-only state, and free space."""
+    info = {
+        "mount_point": str(psp_game_dir),
+        "device": "",
+        "fstype": "",
+        "read_only": False,
+        "free_gb": 0.0,
+        "total_gb": 0.0,
+    }
+    try:
+        du = shutil.disk_usage(psp_game_dir)
+        info["free_gb"] = du.free / (1024 ** 3)
+        info["total_gb"] = du.total / (1024 ** 3)
+    except OSError:
+        pass
+
+    if os.name == "nt":
+        drive = str(psp_game_dir.resolve())[:2]
+        info["device"] = drive
+        info["mount_point"] = drive + "\\"
+    else:
+        target = str(psp_game_dir.resolve())
+        best_len = -1
+        try:
+            for line in Path("/proc/mounts").read_text(encoding="utf-8", errors="replace").splitlines():
+                parts = line.split()
+                if len(parts) < 4:
+                    continue
+                dev, mnt, fstype, opts = parts[0], parts[1].replace("\\040", " "), parts[2], parts[3].split(",")
+                if target == mnt or target.startswith(mnt.rstrip("/") + "/"):
+                    if len(mnt) > best_len:
+                        best_len = len(mnt)
+                        info["device"] = dev
+                        info["mount_point"] = mnt
+                        info["fstype"] = fstype
+                        info["read_only"] = "ro" in opts
+        except OSError:
+            pass
+
+    if not info["read_only"] and psp_game_dir.is_dir():
+        probe = psp_game_dir / ".luminous_rw_probe"
+        try:
+            probe.write_bytes(b"ok")
+            probe.unlink(missing_ok=True)
+        except OSError as exc:
+            if exc.errno in (errno.EROFS, errno.EACCES):
+                info["read_only"] = True
+    return info
+
+
+def verify_eboot_integrity(eboot_path: Path) -> tuple[bool, str]:
+    """Validate EBOOT.PBP magic, table offsets, PARAM.SFO (PSF), and DATA.PSP (ELF)."""
+    if not eboot_path.is_file():
+        return False, "EBOOT.PBP missing"
+    try:
+        sz = eboot_path.stat().st_size
+        if sz == 0:
+            return False, "EBOOT.PBP is 0 bytes (corrupt/truncated FAT32 entry)"
+        if sz < 40:
+            return False, f"EBOOT.PBP truncated ({sz} B)"
+        with eboot_path.open("rb") as f:
+            hdr = f.read(40)
+            if hdr[:4] != b"\x00PBP":
+                return False, f"Invalid PBP magic ({hdr[:4]!r})"
+            offs = struct.unpack_from("<8I", hdr, 8)
+            if any(o > sz for o in offs):
+                return False, "PBP table offset past end of file"
+            f.seek(offs[0])
+            sfo = f.read(4)
+            if sfo != b"\x00PSF":
+                return False, f"Invalid PARAM.SFO magic ({sfo!r})"
+            f.seek(offs[6])
+            psp = f.read(4)
+            if psp != b"\x7fELF":
+                return False, f"Invalid DATA.PSP magic ({psp!r})"
+        return True, "OK"
+    except OSError as exc:
+        return False, f"Read error: {exc}"
+
+
+def check_psp_health(psp_game_dir: Path, release_cache: Optional[dict[str, dict]] = None) -> dict:
+    """Run a full non-destructive health check on the PSP SD card and all installed Luminous ports."""
+    mount = detect_mount_info(psp_game_dir)
+    issues: list[str] = []
+    games: list[dict] = []
+
+    if mount["read_only"]:
+        dev_label = f" ({mount['device']})" if mount["device"] else ""
+        issues.append(f"SD card{dev_label} is mounted READ-ONLY (dirty bit or FAT32 error).")
+    if mount["total_gb"] > 0 and mount["free_gb"] < 0.25:
+        issues.append(f"Low free space on PSP SD card ({mount['free_gb']:.2f} GB free).")
+
+    for proj in PROJECTS:
+        target = psp_game_dir / proj.slug
+        if not target.is_dir():
+            continue
+        eb_path = target / "EBOOT.PBP"
+        eb_ok, eb_msg = verify_eboot_integrity(eb_path)
+        eb_sz = eb_path.stat().st_size if eb_path.is_file() else 0
+        outdated = False
+        remote_tag = ""
+        if release_cache and proj.slug in release_cache:
+            rinfo = release_cache[proj.slug]
+            remote_tag = str(rinfo.get("tag") or "")
+            rem_sz = int(rinfo.get("eboot_size") or 0)
+            if eb_ok and rem_sz > 0 and eb_sz != rem_sz:
+                outdated = True
+                issues.append(f"{proj.slug}: outdated EBOOT.PBP ({eb_sz:,} B vs {remote_tag} {rem_sz:,} B).")
+        if not eb_ok:
+            issues.append(f"{proj.slug}: {eb_msg}.")
+
+        bad_lrvn = 0
+        total_lrvn = 0
+        sdir = target / "data" / "scripts"
+        if sdir.is_dir():
+            for lf in sdir.glob("*.lrvn"):
+                total_lrvn += 1
+                try:
+                    d = lf.read_bytes()
+                    if len(d) < 16:
+                        bad_lrvn += 1
+                        continue
+                    magic, ver, _oc, stb = struct.unpack_from("<4sIII", d, 0)
+                    if magic != b"LRVN" or ver != 1 or 16 + stb > len(d):
+                        bad_lrvn += 1
+                except OSError:
+                    bad_lrvn += 1
+            if bad_lrvn:
+                issues.append(f"{proj.slug}: {bad_lrvn}/{total_lrvn} corrupt .lrvn script(s).")
+
+        voice_bad = False
+        vpak = target / "data" / "voice.pak"
+        if proj.has_voices and vpak.is_file():
+            try:
+                with vpak.open("rb") as f:
+                    vh = f.read(24)
+                if len(vh) < 24 or vh[:4] != b"LRPK":
+                    voice_bad = True
+                    issues.append(f"{proj.slug}: corrupt voice.pak header.")
+            except OSError:
+                voice_bad = True
+                issues.append(f"{proj.slug}: unreadable voice.pak.")
+
+        games.append({
+            "slug": proj.slug,
+            "title": proj.title,
+            "eboot_ok": eb_ok,
+            "eboot_msg": eb_msg,
+            "eboot_bytes": eb_sz,
+            "outdated": outdated,
+            "remote_tag": remote_tag,
+            "scripts": total_lrvn,
+            "bad_scripts": bad_lrvn,
+            "voice_bad": voice_bad,
+        })
+
+    return {
+        "mount": mount,
+        "games": games,
+        "issues": issues,
+        "healthy": len(issues) == 0,
+    }
+
+
+def repair_psp_filesystem(
+    psp_game_dir: Path,
+    progress_cb: Optional[Callable[[str], None]] = None,
+) -> tuple[bool, str]:
+    """Safely repair FAT32 dirty-bit / read-only PSP SD card issues without erasing saves or data."""
+    mount = detect_mount_info(psp_game_dir)
+    dev = mount["device"]
+    if not dev:
+        return False, "Could not detect the PSP block device / drive letter."
+
+    if os.name == "nt":
+        drive = dev[:2]
+        if progress_cb:
+            progress_cb(f"Requesting administrator repair (chkdsk {drive} /f)...")
+        try:
+            ps_cmd = f"Start-Process chkdsk -ArgumentList '{drive}','/f' -Verb RunAs -Wait"
+            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False, **_no_window_kwargs())
+            if res.returncode == 0:
+                return True, f"Ran chkdsk {drive} /f. Re-check PSP Health and update any flagged EBOOT.PBP files."
+            return False, f"chkdsk exited with code {res.returncode}. You can also run 'chkdsk {drive} /f' in an Admin terminal."
+        except Exception as exc:
+            return False, f"Could not launch chkdsk: {exc}"
+
+    if not shutil.which("fsck.vfat"):
+        return False, f"fsck.vfat not found. Install dosfstools and run:\n  sudo umount {dev} && sudo fsck.vfat -a {dev}"
+
+    _sync_disk()
+    if progress_cb:
+        progress_cb(f"Unmounting {dev}...")
+    um = subprocess.run(["udisksctl", "unmount", "-b", dev], capture_output=True, text=True)
+    if um.returncode != 0:
+        return False, f"Could not unmount {dev} (close any open folders/apps using the PSP first):\n{(um.stderr or um.stdout).strip()}"
+
+    if progress_cb:
+        progress_cb(f"Repairing FAT32 on {dev} (fsck.vfat -a)...")
+    fsck_cmd = ["pkexec", "fsck.vfat", "-a", dev] if shutil.which("pkexec") else ["sudo", "fsck.vfat", "-a", dev]
+    fk = subprocess.run(fsck_cmd, capture_output=True, text=True)
+    fsck_out = ((fk.stdout or "") + "\n" + (fk.stderr or "")).strip()
+
+    if progress_cb:
+        progress_cb(f"Remounting {dev}...")
+    subprocess.run(["udisksctl", "mount", "-b", dev], capture_output=True, text=True)
+    if fk.returncode not in (0, 1):
+        return False, f"fsck.vfat failed (exit {fk.returncode}):\n{fsck_out}"
+    return True, f"FAT32 repaired on {dev} and remounted.\n\n{fsck_out[-600:]}"
+
+
 def download_and_install_eboot(
     target_dir: Path,
     eboot_url: str,
     progress_cb: Optional[Callable[[str], None]] = None,
     frac_cb: Optional[Callable[[float], None]] = None,
 ) -> Path:
-    target_dir.mkdir(parents=True, exist_ok=True)
     tmp_path = target_dir / "EBOOT.PBP.tmp"
     final_path = target_dir / "EBOOT.PBP"
     if progress_cb:
         progress_cb(f"Downloading {eboot_url.rsplit('/', 1)[-1]} for {target_dir.name}...")
     req = Request(eboot_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
     try:
+        target_dir.mkdir(parents=True, exist_ok=True)
         with urlopen(req, timeout=60.0, context=_make_ssl_context()) as resp:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
@@ -1068,8 +1290,23 @@ def download_and_install_eboot(
             tmp_path.unlink(missing_ok=True)
             raise ValueError(f"Downloaded file is not a valid PSP EBOOT.PBP (magic={magic!r})")
         tmp_path.replace(final_path)
+        _sync_disk()
+    except OSError as exc:
+        if exc.errno == errno.EROFS:
+            raise OSError(
+                errno.EROFS,
+                "PSP SD card is mounted read-only (dirty bit / FAT32 error). Click 'PSP Health' to repair it.",
+            ) from exc
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     except Exception:
-        tmp_path.unlink(missing_ok=True)
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
     if progress_cb:
         progress_cb(f"Updated {target_dir.name}/EBOOT.PBP ({final_path.stat().st_size / 1048576:.2f} MB)")
@@ -1187,6 +1424,8 @@ def launch_gui() -> int:
     scan_btn.pack(side="left")
     check_btn = tk.Button(btn_row, text="Check Releases", bg="#315E9E", fg="#FFFFFF", activebackground="#3E74C2", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9), padx=14, pady=6, cursor="hand2")
     check_btn.pack(side="left", padx=8)
+    health_btn = tk.Button(btn_row, text="PSP Health", bg="#266C7A", fg="#FFFFFF", activebackground="#308496", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9), padx=12, pady=6, cursor="hand2")
+    health_btn.pack(side="left")
     update_all_btn = tk.Button(btn_row, text="Update Outdated", bg="#2B6E4E", fg="#FFFFFF", activebackground="#368760", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9, "bold"), padx=14, pady=6, cursor="hand2")
     update_all_btn.pack(side="right")
     videos_btn = tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", activebackground="#7E52B3", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9), padx=12, pady=6, cursor="hand2")
@@ -1229,7 +1468,7 @@ def launch_gui() -> int:
     row_widgets: dict[str, dict] = {}
     busy_flag = {"active": False}
 
-    action_buttons = [upd_hub_btn, detect_btn, browse_btn, scan_btn, check_btn, update_all_btn, videos_btn, rebuild_btn]
+    action_buttons = [upd_hub_btn, detect_btn, browse_btn, scan_btn, check_btn, health_btn, update_all_btn, videos_btn, rebuild_btn]
 
     def _set_busy(active: bool, indeterminate: bool = False) -> None:
         busy_flag["active"] = active
@@ -1762,12 +2001,78 @@ def launch_gui() -> int:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _check_health():
+        if busy_flag["active"]:
+            return
+        raw = psp_var.get().strip()
+        if not raw:
+            messagebox.showwarning("Luminous Hub", "Connect your PSP or select your PSP/GAME folder first.")
+            return
+        gdir = resolve_psp_game_dir(Path(raw))
+        _set_busy(True, indeterminate=True)
+        status_var.set("Checking PSP SD card health & verifying all installed Luminous files...")
+
+        def work():
+            rep = check_psp_health(gdir, release_cache)
+            mnt = rep["mount"]
+            lines = [
+                f"Mount: {mnt['mount_point']} ({mnt['device'] or 'unknown'} · {mnt['fstype'] or 'FAT32'})",
+                f"Mode: {'READ-ONLY (NEEDS REPAIR)' if mnt['read_only'] else 'Read/Write OK'}",
+                f"Free space: {mnt['free_gb']:.1f} GB / {mnt['total_gb']:.1f} GB",
+                f"Installed ports checked: {len(rep['games'])}",
+            ]
+            if rep["healthy"]:
+                lines.append("\nAll EBOOT.PBP headers, scripts (.lrvn), and voice.pak archives are healthy!")
+                msg = "\n".join(lines)
+                root.after(0, lambda: (
+                    _set_busy(False),
+                    status_var.set("PSP Health: OK — SD card and all installed ports look healthy."),
+                    messagebox.showinfo("PSP Health — OK", msg),
+                ))
+                return
+
+            lines.append("\nIssues found:")
+            for iss in rep["issues"]:
+                lines.append(f"• {iss}")
+            msg = "\n".join(lines)
+
+            def finish():
+                _set_busy(False)
+                status_var.set(f"PSP Health: {len(rep['issues'])} issue(s) found.")
+                if mnt["read_only"] and mnt["device"]:
+                    if messagebox.askyesno(
+                        "PSP Health — Read-Only SD Card",
+                        msg + "\n\nAttempt automatic FAT32 repair now (does NOT erase saves or data)?",
+                    ):
+                        _set_busy(True, indeterminate=True)
+                        status_var.set(f"Repairing FAT32 on {mnt['device']}...")
+
+                        def do_repair():
+                            ok, rmsg = repair_psp_filesystem(
+                                gdir, lambda m: root.after(0, lambda s=m: status_var.set(s))
+                            )
+                            root.after(0, lambda: (
+                                _set_busy(False),
+                                _scan(),
+                                status_var.set("FAT32 repair finished." if ok else "FAT32 repair failed."),
+                                (messagebox.showinfo if ok else messagebox.showerror)("PSP Repair", rmsg),
+                            ))
+
+                        threading.Thread(target=do_repair, daemon=True).start()
+                else:
+                    messagebox.showwarning("PSP Health — Issues Found", msg)
+
+            root.after(0, finish)
+
+        threading.Thread(target=work, daemon=True).start()
+
     upd_hub_btn.configure(command=_update_hub)
     detect_btn.configure(command=_detect)
     browse_btn.configure(command=_browse)
     open_btn.configure(command=_open_psp)
     scan_btn.configure(command=_scan)
     check_btn.configure(command=_check_releases)
+    health_btn.configure(command=_check_health)
     update_all_btn.configure(command=_update_all)
     videos_btn.configure(command=_update_and_add_videos)
     rebuild_btn.configure(command=_rebuild_scripts)
@@ -1784,6 +2089,8 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="List all Luminous Series projects & latest GitHub releases")
     ap.add_argument("--scan", type=Path, help="Scan a PSP drive or PSP/GAME folder")
     ap.add_argument("--update-all", type=Path, help="Update outdated EBOOT.PBP files for installed Luminous games")
+    ap.add_argument("--health", type=Path, help="Check PSP SD card read/write state, EBOOT/script/voice integrity")
+    ap.add_argument("--repair", action="store_true", help="Attempt FAT32 repair if --health detects a read-only SD card")
     ap.add_argument("--rebuild-scripts", type=Path, help="Rebuild data/scripts/*.lrvn for installed Luminous games on a PSP folder")
     ap.add_argument("--pc-root", type=Path, help="Folder containing your local PC game copies (used with --rebuild-scripts)")
     ap.add_argument("--force", action="store_true", help="Force re-download even when EBOOT size already matches")
@@ -1807,6 +2114,36 @@ def main() -> int:
             st = scan_project(gdir, p)
             status = "INSTALLED" if st["installed"] else "—"
             print(f"  {p.slug:20s}  {status:9s}  eboot={st['eboot_mb']:.2f}MB  scripts={st['scripts']:3d}  voices={st['voices']:,}")
+        return 0
+
+    if args.health:
+        gdir = resolve_psp_game_dir(args.health)
+        rcache = {}
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            futs = [(p, ex.submit(fetch_latest_eboot_info, p)) for p in PROJECTS]
+            for p, f in futs:
+                try:
+                    rcache[p.slug] = f.result()
+                except Exception:
+                    pass
+        rep = check_psp_health(gdir, rcache)
+        m = rep["mount"]
+        print(f"PSP Mount: {m['mount_point']} ({m['device'] or '?'} · {m['fstype'] or 'FAT32'})  mode={'RO!' if m['read_only'] else 'RW'}  free={m['free_gb']:.1f}/{m['total_gb']:.1f} GB")
+        for g in rep["games"]:
+            tag = f" [OUTDATED vs {g['remote_tag']}]" if g["outdated"] else ""
+            sc = f"bad_lrvn={g['bad_scripts']}" if g["bad_scripts"] else f"lrvn={g['scripts']}"
+            vp = "VOICE_BAD!" if g["voice_bad"] else "voice=OK"
+            print(f"  {g['slug']:20s}  eboot={'OK' if g['eboot_ok'] else 'BAD!'} ({g['eboot_bytes']:,} B){tag}  {sc}  {vp}")
+        if rep["issues"]:
+            print("ISSUES:")
+            for iss in rep["issues"]:
+                print(f"  - {iss}")
+            if args.repair and m["read_only"] and m["device"]:
+                ok, rmsg = repair_psp_filesystem(gdir, print)
+                print(rmsg)
+                return 0 if ok else 1
+            return 1
+        print("HEALTH: OK")
         return 0
 
     if args.update_all:
