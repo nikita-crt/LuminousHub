@@ -37,10 +37,7 @@ jobs:
             --collect-all cryptography `
             --collect-all zstandard `
             --add-data "assets/logo_120.png;." `
-            --add-data "tools/totono;tools/totono" `
-            --add-data "tools/muramasa;tools/muramasa" `
-            --add-data "tools/dead;tools/dead" `
-            --add-data "tools/black;tools/black" `
+            --add-data "tools;tools" `
             luminous_hub.py
           Remove-Item assets/logo.ico -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/LuminousHub -DestinationPath dist/LuminousHub-Windows.zip -Force

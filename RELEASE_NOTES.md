@@ -1,3 +1,14 @@
+## v0.2.5
+
+- **One-click `Rebuild Scripts` for ALL 11 Luminous Series ports (`luminous_hub.py`, `tools/*/`):** expanded `REBUILD_SUPPORTED` from 4 games to all 11 ports (`LuminousRabbit`, `LuminousRabbits`, `LuminousSong`, `LuminousMilk`, `LuminousProhibited`, `LuminousBlack`, `LuminousAgape`, `LuminousDead`, `YouMeAndLuminous`, `LuminousMuramasa`, `LuminousClown`) using bundled pure-Python compilers — zero Mono, `tlg2png`, or `ffmpeg` required, and never touches saves, images, or `voice.pak`.
+- **Voice preservation fix for YU-RIS rebuilds (`luminous_hub.py`, `tools/{dead,prohibited,agape}/`):** reads `vo.ypf` / `vof.ypf` / `voice.ypf` entries directly so Dead Days, euphoria, and Maggot Baits never lose voice cues during `Rebuild Scripts`.
+- **Smart PC-folder auto-discovery & CLI support (`luminous_hub.py`):** selecting one PC game folder automatically discovers sibling Luminous games under the same root directory, plus added `--rebuild-scripts <PSP> --pc-root <PC_GAMES_DIR>` CLI mode.
+- **Bundled all 11 compiler suites in Windows ZIP & Linux AppImage (`.github/workflows/build.yml`, `packaging/appimage/build.sh`).**
+- Updated `README.md` Luminous Series table for **Lote 4 Compilers, Real Choices & Bytecode FX** (`LuminousRabbit v1.9.33`, `LuminousRabbits v0.1.29`, `LuminousSong v0.1.27`, `LuminousMilk v0.1.23`, `LuminousProhibited v0.1.27`, `LuminousAgape v0.1.28`, `LuminousDead v0.1.28`, `LuminousClown v0.1.28`).
+- Synced `APP_VERSION` to **`0.2.5`**.
+
+---
+
 ## v0.2.4
 
 - Updated `README.md` Luminous Series table for **Lote 3 P1 Deferred FX Clocks + Performance** across all 11 ports (`LuminousRabbit v1.9.32`, `LuminousRabbits v0.1.28`, `LuminousSong v0.1.26`, `LuminousMilk v0.1.22`, `LuminousProhibited v0.1.26`, `LuminousBlack v0.1.28`, `LuminousAgape v0.1.27`, `LuminousDead v0.1.27`, `YouMeAndLuminous v0.3.22`, `LuminousMuramasa v0.1.30`, `LuminousClown v0.1.27`) — deferred `-1.f`/`-2.f` FX clocks, Confirm (`X`) transition completion without skipping unread text, `SoftText` `ColorMod` VRAM halving + `wrap_px` LRU cache, major draw-call reductions (`Black` 325->2, `Rabbit`/`Rabbits` 74->17, `Clown` 46->1, `Agape` 24->8), and autosave every 25 lines.

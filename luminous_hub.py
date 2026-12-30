@@ -33,11 +33,23 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.2.4"
+APP_VERSION = "0.2.5"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 
-REBUILD_SUPPORTED = ("YouMeAndLuminous", "LuminousMuramasa", "LuminousDead", "LuminousBlack")
+REBUILD_SUPPORTED = (
+    "LuminousRabbit",
+    "LuminousRabbits",
+    "LuminousSong",
+    "LuminousMilk",
+    "LuminousProhibited",
+    "LuminousBlack",
+    "LuminousAgape",
+    "LuminousDead",
+    "YouMeAndLuminous",
+    "LuminousMuramasa",
+    "LuminousClown",
+)
 
 
 @dataclass(frozen=True)
@@ -232,12 +244,24 @@ def _count_movies(movies_dir: Path) -> int:
 def _validate_pc_source(slug: str, cand: Path) -> bool:
     if not cand.is_dir():
         return False
+    if slug == "LuminousRabbit":
+        return (cand / "data.xp3").is_file()
+    if slug == "LuminousRabbits":
+        return (cand / "system" / "Haruka.csx").is_file() or (cand / "Haruka.csx").is_file()
+    if slug == "LuminousSong":
+        return (cand / "nss.npa").is_file()
+    if slug == "LuminousMilk":
+        return (cand / "game" / "archive.rpa").is_file() or (cand / "archive.rpa").is_file()
     if slug == "LuminousBlack":
         return (cand / "A98SYS.PAK").is_file() or (cand / "BBLACK" / "A98SYS.PAK").is_file()
-    if slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
-        return (
-            any((cand / rel).is_file() for rel in ("pac/bn.ypf", "bn.ypf", "pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf"))
-        )
+    if slug == "LuminousProhibited":
+        return any((cand / rel).is_file() for rel in ("pac/bn.ypf", "bn.ypf"))
+    if slug == "LuminousAgape":
+        return any((cand / rel).is_file() for rel in ("pac/script.ypf", "script.ypf", "pac/bn.ypf", "bn.ypf"))
+    if slug == "LuminousDead":
+        return any((cand / rel).is_file() for rel in ("pac/bn.ypf", "bn.ypf"))
+    if slug == "LuminousClown":
+        return (cand / "spt").is_dir() and any((cand / "spt").glob("*.spt"))
     if slug in ("YouMeAndLuminous", "LuminousMuramasa"):
         return (cand / "script.npk").is_file()
     return False
@@ -250,6 +274,26 @@ def _find_pc_source_in_root(slug: str, search_root: Path) -> Optional[Path]:
     if _validate_pc_source(slug, search_root):
         return search_root
     candidates: dict[str, list[Path]] = {
+        "LuminousRabbit": [
+            search_root / "01_Yosuga_no_Sora" / "PC_Yosuga_no_Sora" / "Yosuga no Sora",
+            search_root / "01_Yosuga_no_Sora" / "Yosuga no Sora",
+            search_root / "Yosuga no Sora",
+        ],
+        "LuminousRabbits": [
+            search_root / "06_Haruka_na_Sora" / "Haruka na Sora",
+            search_root / "Haruka na Sora",
+        ],
+        "LuminousSong": [
+            search_root / "08_Saya_no_Uta" / "SayanoUta" / "Saya no Uta",
+            search_root / "08_Saya_no_Uta" / "Saya no Uta",
+            search_root / "SayanoUta" / "Saya no Uta",
+            search_root / "Saya no Uta",
+        ],
+        "LuminousMilk": [
+            search_root / "11_Milk" / "milk",
+            search_root / "Milk inside a bag of milk inside a bag of milk",
+            search_root / "milk",
+        ],
         "LuminousProhibited": [
             search_root / "05_Euphoria" / "Euphoria",
             search_root / "Euphoria",
@@ -291,6 +335,36 @@ def _find_pc_source_in_root(slug: str, search_root: Path) -> Optional[Path]:
     for cand in candidates.get(slug, []):
         if _validate_pc_source(slug, cand):
             return cand
+    # Bounded 3-level scan matching game-specific folder keywords (handles custom archive/release names).
+    keywords: dict[str, tuple[str, ...]] = {
+        "LuminousRabbit": ("yosuga",),
+        "LuminousRabbits": ("haruka",),
+        "LuminousSong": ("saya",),
+        "LuminousMilk": ("milk",),
+        "LuminousProhibited": ("euphoria",),
+        "LuminousAgape": ("maggot",),
+        "LuminousDead": ("dead",),
+        "YouMeAndLuminous": ("totono", "you and me", "you_and_me"),
+        "LuminousMuramasa": ("muramasa",),
+        "LuminousClown": ("gore", "screaming", "clown"),
+        "LuminousBlack": ("bible", "bblack"),
+    }
+    kws = keywords.get(slug, ())
+    if kws:
+        queue: list[tuple[Path, int]] = [(search_root, 0)]
+        while queue:
+            cur, depth = queue.pop(0)
+            if depth >= 3:
+                continue
+            try:
+                subs = sorted(p for p in cur.iterdir() if p.is_dir())
+            except OSError:
+                continue
+            for sub in subs:
+                rel_low = str(sub.relative_to(search_root)).lower()
+                if any(k in rel_low for k in kws) and _validate_pc_source(slug, sub):
+                    return sub
+                queue.append((sub, depth + 1))
     return None
 
 
@@ -437,6 +511,15 @@ def _rebuild_dead_tips_and_scripts(
         known_bgm = {p.stem.lower() for p in out_bgm.glob("*.ogg")} if out_bgm.is_dir() else set()
         known_se = {p.stem.lower() for p in out_se.glob("*.ogg")} if out_se.is_dir() else set()
         known_voices: set[str] = set()
+        for vn in ("vo.ypf", "vof.ypf", "voice.ypf"):
+            vp = pac / vn
+            if vp.is_file():
+                known_voices = {
+                    Path(e.name.replace("\\", "/")).stem.lower()
+                    for e in ypf_extract.YpfArchive(vp).entries
+                    if e.name.lower().endswith(".ogg")
+                }
+                break
         progress_cb(f"Compiling Dead Days scripts on local disk ({added} new tip frames)...")
         build_dead_data.build_scripts(
             pac / "bn.ypf", stage_scripts, known_bgs, known_chars, known_bgm, known_se, known_voices
@@ -516,6 +599,316 @@ def _rebuild_black_chars_and_scripts(
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _rebuild_yuris_scripts(
+    proj: LuminousProject,
+    psp_target: Path,
+    pc_dir: Path,
+    sub: str,
+    mod_name: str,
+    ypf_candidates: tuple[str, ...],
+    progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
+) -> bool:
+    """Recompile YU-RIS scripts (euphoria / Maggot Baits) with full ysl.ybn choice branching & FX."""
+    pac = pc_dir / "pac" if (pc_dir / "pac").is_dir() else pc_dir
+    src_ypf = next((pac / c for c in ypf_candidates if (pac / c).is_file()), None)
+    if src_ypf is None:
+        return False
+    tools_dir = _find_bundled_tools_dir(sub)
+    if not tools_dir:
+        return False
+
+    work_dir = Path(tempfile.mkdtemp(prefix=f"lhub_{sub}_"))
+    stage_scripts = work_dir / "scripts"
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+    old_path = list(sys.path)
+    for stale in ("ypf_extract", "ystb_compile", "pack_pak", mod_name):
+        sys.modules.pop(stale, None)
+    try:
+        sys.path.insert(0, str(tools_dir))
+        ypf_extract = importlib.import_module("ypf_extract")
+        mod = importlib.import_module(mod_name)
+        out_data = psp_target / "data"
+        known_bgs = {p.stem.lower() for p in (out_data / "bg").glob("*.png")} if (out_data / "bg").is_dir() else set()
+        known_chars = {p.stem.lower() for p in (out_data / "char").glob("*.png")} if (out_data / "char").is_dir() else set()
+        known_bgm = {p.stem.lower() for p in (out_data / "bgm").glob("*.ogg")} if (out_data / "bgm").is_dir() else set()
+        known_se = {p.stem.lower() for p in (out_data / "se").glob("*.ogg")} if (out_data / "se").is_dir() else set()
+        known_voices: set[str] = set()
+        for vn in ("vo.ypf", "vof.ypf", "voice.ypf"):
+            vp = pac / vn
+            if vp.is_file():
+                known_voices = {
+                    Path(e.name.replace("\\", "/")).stem.lower()
+                    for e in ypf_extract.YpfArchive(vp).entries
+                    if e.name.lower().endswith(".ogg")
+                }
+                break
+        progress_cb(f"Compiling {proj.title} scripts on local disk...")
+        mod.build_scripts(src_ypf, stage_scripts, known_bgs, known_chars, known_bgm, known_se, known_voices)
+        _copy_tree_with_progress(stage_scripts, out_data / "scripts", f"Copying {proj.title} scripts to PSP", progress_cb, frac_cb)
+        return True
+    finally:
+        sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _rebuild_clown_scripts(
+    psp_target: Path,
+    pc_dir: Path,
+    progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
+) -> bool:
+    """Recompile Gore Screaming Show SPT scripts with real story-VM choice branching & FX."""
+    spt_dir = pc_dir / "spt"
+    if not spt_dir.is_dir():
+        return False
+    tools_dir = _find_bundled_tools_dir("clown")
+    if not tools_dir:
+        return False
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_clown_"))
+    stage_scripts = work_dir / "scripts"
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+    old_path = list(sys.path)
+    for stale in ("gpk_extract", "spt_compile", "pack_pak", "build_clown_data"):
+        sys.modules.pop(stale, None)
+    try:
+        sys.path.insert(0, str(tools_dir))
+        gpk_extract = importlib.import_module("gpk_extract")
+        spt_compile = importlib.import_module("spt_compile")
+        build_clown_data = importlib.import_module("build_clown_data")
+        out_data = psp_target / "data"
+        known_bgs = {p.stem.lower() for p in (out_data / "bg").glob("*.png")} if (out_data / "bg").is_dir() else set()
+        known_cgs = set(known_bgs)
+        char_map: dict[str, str] = {}
+        dwq_dir = pc_dir / "dwq"
+        if dwq_dir.is_dir():
+            for pack_name, is_cg in (("bg0", False), ("ev0", True)):
+                gpk, gtb = dwq_dir / f"{pack_name}.gpk", dwq_dir / f"{pack_name}.gtb"
+                if gpk.is_file() and gtb.is_file():
+                    for e in gpk_extract.read_gtb_entries(gtb, gpk.stat().st_size):
+                        stem = spt_compile.ascii_stem(e.name, is_char=False)
+                        if stem:
+                            (known_cgs if is_cg else known_bgs).add(stem)
+            ta_gpk, ta_gtb = dwq_dir / "ta0.gpk", dwq_dir / "ta0.gtb"
+            if ta_gpk.is_file() and ta_gtb.is_file():
+                for e in gpk_extract.read_gtb_entries(ta_gtb, ta_gpk.stat().st_size):
+                    astem = spt_compile.ascii_stem(e.name, is_char=True)
+                    if astem:
+                        char_map[e.name.lower()] = astem
+        known_bgm = {p.stem.lower() for p in (out_data / "bgm").glob("*.ogg")} if (out_data / "bgm").is_dir() else set()
+        known_se = {p.stem.lower() for p in (out_data / "se").glob("*.ogg")} if (out_data / "se").is_dir() else set()
+        known_voices: set[str] = set()
+        cdvaw_dir = pc_dir / "cdvaw"
+        if cdvaw_dir.is_dir():
+            for vtb in sorted(cdvaw_dir.glob("*.vtb")):
+                vpk = vtb.with_suffix(".vpk")
+                if vpk.is_file():
+                    for e in gpk_extract.read_vtb_entries(vtb, vpk.stat().st_size):
+                        known_voices.add(e.name)
+        progress_cb("Compiling Gore Screaming Show scripts on local disk...")
+        build_clown_data.build_scripts(
+            spt_dir, stage_scripts, known_bgs, known_cgs, char_map, known_bgm, known_se, known_voices
+        )
+        _copy_tree_with_progress(stage_scripts, out_data / "scripts", "Copying Luminous Clown scripts to PSP", progress_cb, frac_cb)
+        return True
+    finally:
+        sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _rebuild_rabbit_scripts(
+    psp_target: Path,
+    pc_dir: Path,
+    progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
+) -> bool:
+    """Recompile Yosuga no Sora KAG .ks scripts directly from data.xp3 + patch.xp3."""
+    if not (pc_dir / "data.xp3").is_file():
+        return False
+    tools_dir = _find_bundled_tools_dir("rabbit")
+    if not tools_dir:
+        return False
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_rabbit_"))
+    stage_scripts = work_dir / "scripts"
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+    old_path = list(sys.path)
+    for stale in ("xp3_extract", "kag_compile"):
+        sys.modules.pop(stale, None)
+    try:
+        sys.path.insert(0, str(tools_dir))
+        xp3_extract = importlib.import_module("xp3_extract")
+        kag_compile = importlib.import_module("kag_compile")
+        progress_cb("Reading Yosuga no Sora XP3 scenarios...")
+        ks_sources: dict[str, tuple[str, str]] = {}
+        for xp_name in ("data.xp3", "patch.xp3"):
+            xp = pc_dir / xp_name
+            if not xp.is_file():
+                continue
+            with xp.open("rb") as fp:
+                for ent in xp3_extract.open_xp3(xp):
+                    if not ent.name.lower().endswith(".ks"):
+                        continue
+                    raw = xp3_extract.read_entry(fp, ent)
+                    if raw.startswith(b"\xff\xfe"):
+                        txt = raw.decode("utf-16le", errors="replace").lstrip("\ufeff")
+                    elif raw.startswith(b"\xef\xbb\xbf"):
+                        txt = raw.decode("utf-8-sig", errors="replace")
+                    else:
+                        txt = raw.decode("cp932", errors="replace")
+                    stem = Path(ent.name.replace("\\", "/")).stem
+                    ks_sources[stem.lower()] = (stem, txt)
+        if not ks_sources:
+            return False
+        progress_cb(f"Compiling {len(ks_sources)} Yosuga no Sora scripts on local disk...")
+        order: list[str] = []
+        for key in sorted(ks_sources):
+            stem, txt = ks_sources[key]
+            ops, strings = kag_compile.compile_script(txt)
+            (stage_scripts / f"{stem}.lrvn").write_bytes(kag_compile.encode_lrvn(ops, strings))
+            order.append(stem)
+        existing_order = psp_target / "data" / "scripts" / "order.txt"
+        if not existing_order.is_file():
+            (stage_scripts / "order.txt").write_text("\n".join(order) + "\n", encoding="utf-8")
+        _copy_tree_with_progress(stage_scripts, psp_target / "data" / "scripts", "Copying Luminous Rabbit scripts to PSP", progress_cb, frac_cb)
+        return True
+    finally:
+        sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _rebuild_rabbits_scripts(
+    psp_target: Path,
+    pc_dir: Path,
+    progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
+) -> bool:
+    """Recompile Haruka na Sora Haruka.csx scripts with real transitions, flashes, shakes & scrolls."""
+    csx_path = pc_dir / "system" / "Haruka.csx"
+    if not csx_path.is_file():
+        csx_path = pc_dir / "Haruka.csx"
+    if not csx_path.is_file():
+        return False
+    tools_dir = _find_bundled_tools_dir("rabbits")
+    if not tools_dir:
+        return False
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_rabbits_"))
+    stage_scripts = work_dir / "scripts"
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+    old_path = list(sys.path)
+    for stale in ("kag_compile", "csx_compile"):
+        sys.modules.pop(stale, None)
+    try:
+        sys.path.insert(0, str(tools_dir))
+        csx_compile = importlib.import_module("csx_compile")
+        progress_cb("Compiling Haruka na Sora Haruka.csx on local disk...")
+        sections = csx_compile.parse_csx_sections(csx_path.read_bytes())
+        img = sections["image"]
+        funcs = csx_compile.parse_functions(sections["function"])
+        sc_indices = [idx for idx, (_, name) in enumerate(funcs) if csx_compile.is_scenario_func(name)]
+        known = {csx_compile.norm_scene_id(funcs[idx][1]): csx_compile.norm_scene_id(funcs[idx][1]) for idx in sc_indices}
+        order: list[str] = []
+        for pos_i, fi in enumerate(sc_indices):
+            start, name = funcs[fi]
+            end = funcs[fi + 1][0] if fi + 1 < len(funcs) else len(img)
+            sid = csx_compile.norm_scene_id(name)
+            next_scene = ""
+            if pos_i + 1 < len(sc_indices):
+                nxt = funcs[sc_indices[pos_i + 1]][1]
+                if nxt[:6] == name[:6]:
+                    next_scene = csx_compile.norm_scene_id(nxt)
+            calls = csx_compile.extract_calls_in_range(img, start, end)
+            ops, st, _stats = csx_compile.compile_scenario(name, calls, known, next_scene)
+            (stage_scripts / f"{sid}.lrvn").write_bytes(csx_compile.encode_lrvn(ops, st))
+            order.append(sid)
+        (stage_scripts / "order.txt").write_text("\n".join(order) + "\n", encoding="utf-8")
+        _copy_tree_with_progress(stage_scripts, psp_target / "data" / "scripts", "Copying Luminous Rabbits scripts to PSP", progress_cb, frac_cb)
+        return True
+    finally:
+        sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _rebuild_song_scripts(
+    psp_target: Path,
+    pc_dir: Path,
+    progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
+) -> bool:
+    """Recompile Saya no Uta nss.npa scripts with real WIPE timings, LAYER_COLOR & FLASH_N."""
+    nss_npa = pc_dir / "nss.npa"
+    if not nss_npa.is_file():
+        return False
+    tools_dir = _find_bundled_tools_dir("song")
+    if not tools_dir:
+        return False
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_song_"))
+    stage_scripts = work_dir / "scripts"
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+    old_path = list(sys.path)
+    for stale in ("npa_extract", "nss_compile"):
+        sys.modules.pop(stale, None)
+    try:
+        sys.path.insert(0, str(tools_dir))
+        npa_extract = importlib.import_module("npa_extract")
+        nss_compile = importlib.import_module("nss_compile")
+        progress_cb("Compiling Saya no Uta nss.npa on local disk...")
+        files = npa_extract.read_all(nss_npa)
+        story_names = sorted(n for n in files if n.lower().startswith("sy") and not n.lower().startswith("sys_"))
+        known = {nss_compile.norm_scene_id(n) for n in story_names}
+        order: list[str] = []
+        for name in story_names:
+            txt = files[name].decode("cp932", errors="replace")
+            sid = nss_compile.norm_scene_id(name)
+            ops, st, _stats = nss_compile.compile_nss_scenario(name, txt, known)
+            (stage_scripts / f"{sid}.lrvn").write_bytes(nss_compile.encode_lrvn(ops, st))
+            order.append(sid)
+        (stage_scripts / "order.txt").write_text("\n".join(order) + "\n", encoding="utf-8")
+        _copy_tree_with_progress(stage_scripts, psp_target / "data" / "scripts", "Copying Luminous Song scripts to PSP", progress_cb, frac_cb)
+        return True
+    finally:
+        sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _rebuild_milk_scripts(
+    psp_target: Path,
+    pc_dir: Path,
+    progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
+) -> bool:
+    """Recompile Milk inside a bag of milk archive.rpa scripts (preserving EN/ES language)."""
+    rpa_path = pc_dir / "game" / "archive.rpa"
+    if not rpa_path.is_file():
+        rpa_path = pc_dir / "archive.rpa"
+    if not rpa_path.is_file():
+        return False
+    tools_dir = _find_bundled_tools_dir("milk")
+    if not tools_dir:
+        return False
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_milk_"))
+    stage_scripts = work_dir / "scripts"
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+    old_path = list(sys.path)
+    for stale in ("rpa_extract", "rpy_compile", "build_milk_data"):
+        sys.modules.pop(stale, None)
+    try:
+        sys.path.insert(0, str(tools_dir))
+        build_milk_data = importlib.import_module("build_milk_data")
+        lang = "english"
+        existing_start = psp_target / "data" / "scripts" / "start.lrvn"
+        if existing_start.is_file():
+            raw_s = existing_start.read_bytes()
+            if b"Chica" in raw_s or b"leche" in raw_s:
+                lang = "spanish"
+        progress_cb(f"Compiling Luminous Milk ({lang}) scripts on local disk...")
+        build_milk_data.build_scripts(rpa_path, stage_scripts, lang)
+        _copy_tree_with_progress(stage_scripts, psp_target / "data" / "scripts", "Copying Luminous Milk scripts to PSP", progress_cb, frac_cb)
+        return True
+    finally:
+        sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def _rebuild_scripts_to_psp(
     proj: LuminousProject,
     psp_target: Path,
@@ -528,6 +921,20 @@ def _rebuild_scripts_to_psp(
         return _rebuild_dead_tips_and_scripts(psp_target, pc_dir, progress_cb, frac_cb)
     if proj.slug == "LuminousBlack":
         return _rebuild_black_chars_and_scripts(psp_target, pc_dir, progress_cb, frac_cb)
+    if proj.slug == "LuminousProhibited":
+        return _rebuild_yuris_scripts(proj, psp_target, pc_dir, "prohibited", "build_euphoria_data", ("bn.ypf",), progress_cb, frac_cb)
+    if proj.slug == "LuminousAgape":
+        return _rebuild_yuris_scripts(proj, psp_target, pc_dir, "agape", "build_maggot_data", ("script.ypf", "bn.ypf"), progress_cb, frac_cb)
+    if proj.slug == "LuminousClown":
+        return _rebuild_clown_scripts(psp_target, pc_dir, progress_cb, frac_cb)
+    if proj.slug == "LuminousRabbit":
+        return _rebuild_rabbit_scripts(psp_target, pc_dir, progress_cb, frac_cb)
+    if proj.slug == "LuminousRabbits":
+        return _rebuild_rabbits_scripts(psp_target, pc_dir, progress_cb, frac_cb)
+    if proj.slug == "LuminousSong":
+        return _rebuild_song_scripts(psp_target, pc_dir, progress_cb, frac_cb)
+    if proj.slug == "LuminousMilk":
+        return _rebuild_milk_scripts(psp_target, pc_dir, progress_cb, frac_cb)
 
     spec = {
         "YouMeAndLuminous": ("totono", "build_totono_data"),
@@ -1291,20 +1698,31 @@ def launch_gui() -> int:
         gdir = resolve_psp_game_dir(Path(raw))
 
         targets: list[tuple[LuminousProject, dict, Path]] = []
+        shared_roots: list[Path] = []
         for proj in PROJECTS:
             if proj.slug not in REBUILD_SUPPORTED:
                 continue
             st = scan_project(gdir, proj)
             if not st["installed"]:
                 continue
-            pc_dir = _pick_pc_source(proj)
+            pc_dir = None
+            for sr in shared_roots:
+                pc_dir = _find_pc_source_in_root(proj.slug, sr)
+                if pc_dir:
+                    _remember_pc_dir(proj.slug, pc_dir)
+                    break
+            if pc_dir is None:
+                pc_dir = _pick_pc_source(proj)
             if pc_dir:
+                for anc in (pc_dir.parent, pc_dir.parent.parent):
+                    if anc.is_dir() and anc not in shared_roots:
+                        shared_roots.append(anc)
                 targets.append((proj, st, pc_dir))
 
         if not targets:
             messagebox.showinfo(
                 "Luminous Hub",
-                "No installed Totono / Muramasa / Dead Days / Bible Black games selected.",
+                "No installed Luminous Series games selected for script rebuild.",
             )
             return
 
@@ -1366,6 +1784,8 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="List all Luminous Series projects & latest GitHub releases")
     ap.add_argument("--scan", type=Path, help="Scan a PSP drive or PSP/GAME folder")
     ap.add_argument("--update-all", type=Path, help="Update outdated EBOOT.PBP files for installed Luminous games")
+    ap.add_argument("--rebuild-scripts", type=Path, help="Rebuild data/scripts/*.lrvn for installed Luminous games on a PSP folder")
+    ap.add_argument("--pc-root", type=Path, help="Folder containing your local PC game copies (used with --rebuild-scripts)")
     ap.add_argument("--force", action="store_true", help="Force re-download even when EBOOT size already matches")
     args = ap.parse_args()
 
@@ -1405,6 +1825,29 @@ def main() -> int:
                 download_and_install_eboot(st["target"], info["eboot_url"], print)
             except Exception as exc:
                 print(f"  {p.slug:20s}  ERROR: {exc}")
+        return 0
+
+    if args.rebuild_scripts:
+        if not args.pc_root or not args.pc_root.is_dir():
+            print("ERROR: --rebuild-scripts requires --pc-root <folder>", file=sys.stderr)
+            return 2
+        gdir = resolve_psp_game_dir(args.rebuild_scripts)
+        rebuilt = 0
+        for p in PROJECTS:
+            if p.slug not in REBUILD_SUPPORTED:
+                continue
+            st = scan_project(gdir, p)
+            if not st["installed"]:
+                continue
+            pc_dir = _find_pc_source_in_root(p.slug, args.pc_root)
+            if not pc_dir:
+                print(f"  {p.slug:20s}  skipped (PC source not found under {args.pc_root})")
+                continue
+            ok = _rebuild_scripts_to_psp(p, st["target"], pc_dir, lambda m, slug=p.slug: print(f"  [{slug}] {m}"))
+            print(f"  {p.slug:20s}  {'OK' if ok else 'FAILED'}")
+            if ok:
+                rebuilt += 1
+        print(f"Rebuilt scripts for {rebuilt} game(s).")
         return 0
 
     return launch_gui()

@@ -24,10 +24,7 @@ PY="${PYTHON:-python3}"
   --collect-all cryptography \
   --collect-all zstandard \
   --add-data "$ROOT/assets/logo_120.png:." \
-  --add-data "$ROOT/tools/totono:tools/totono" \
-  --add-data "$ROOT/tools/muramasa:tools/muramasa" \
-  --add-data "$ROOT/tools/dead:tools/dead" \
-  --add-data "$ROOT/tools/black:tools/black" \
+  --add-data "$ROOT/tools:tools" \
   "$ROOT/luminous_hub.py"
 
 mv "$SETUP_STAGE/dist/LuminousHub" "$APPDIR/usr/lib/hub"

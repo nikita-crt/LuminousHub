@@ -44,9 +44,11 @@ def resize_char(raw: bytes, dst: Path) -> bool:
     try:
         with Image.open(io.BytesIO(raw)) as im:
             rgba = im.convert("RGBA")
-            tw = max(1, round(PSP_H * rgba.width / rgba.height))
-            if rgba.height != PSP_H:
-                rgba = rgba.resize((tw, PSP_H), Image.Resampling.LANCZOS)
+            scale = min(PSP_H / max(1, rgba.height), PSP_W / max(1, rgba.width))
+            tw = max(1, round(rgba.width * scale))
+            th = max(1, round(rgba.height * scale))
+            if (tw, th) != rgba.size:
+                rgba = rgba.resize((tw, th), Image.Resampling.LANCZOS)
             rgba.save(dst, format="PNG", optimize=False)
         return True
     except Exception:
@@ -160,6 +162,11 @@ def build_scripts(
     )
 
     with arc.open_stream() as fh:
+        label_map = {}
+        for ent in arc.entries:
+            if Path(ent.name.replace("\\", "/")).name.lower() == "ysl.ybn":
+                label_map = ystb_compile.parse_yslb(arc.read_entry(ent, fh))
+                break
         raw_items = []
         for ent in story_entries:
             stem = Path(ent.name.replace("\\", "/")).stem.lower()
@@ -170,17 +177,19 @@ def build_scripts(
             if res is not None:
                 raw_items.append((stem, raw, res[2]))
 
-    totals = {"scenarios": len(raw_items), "lines": 0, "voices": 0, "bgs": 0, "chars": 0, "bgm": 0, "se": 0}
+    valid_scenarios = {stem for stem, _, _ in raw_items}
+    totals = {"scenarios": len(raw_items), "lines": 0, "voices": 0, "bgs": 0, "chars": 0, "bgm": 0, "se": 0, "choices": 0, "fx": 0}
     order: List[str] = []
     for idx, (stem, raw, _st0) in enumerate(raw_items):
         nxt = raw_items[idx + 1][0] if idx + 1 < len(raw_items) else None
         ops, st, stats = ystb_compile.compile_ystb(
-            raw, known_bgs, known_chars, known_bgm, known_se, known_voices, nxt
+            raw, known_bgs, known_chars, known_bgm, known_se, known_voices, nxt,
+            cur_stem=stem, label_map=label_map, valid_scenarios=valid_scenarios,
         )  # type: ignore[misc]
         (out_scripts / f"{stem}.lrvn").write_bytes(ystb_compile.encode_lrvn(ops, st))
         order.append(stem)
-        for k in ("lines", "voices", "bgs", "chars", "bgm", "se"):
-            totals[k] += stats[k]
+        for k in ("lines", "voices", "bgs", "chars", "bgm", "se", "choices", "fx"):
+            totals[k] += stats.get(k, 0)
 
     (out_scripts / "order.txt").write_text("\n".join(order) + "\n", encoding="utf-8")
     return totals
