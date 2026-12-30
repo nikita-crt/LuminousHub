@@ -1,3 +1,10 @@
+## v0.2.2
+
+- Updated `README.md` Luminous Series table for **Lote 1 P0 Engine Fixes** (`LuminousProhibited v0.1.24`, `LuminousAgape v0.1.25`, `LuminousDead v0.1.25`, `LuminousBlack v0.1.26`, `LuminousRabbit v1.9.30`, `LuminousRabbits v0.1.26`) — fixes `char_slot_key` collisions/pose-clones, PSP GU `>512 px` sprite clamping, `Bible Black` ghost characters, `Maggot Baits` camera double-division, and `Yosuga`/`Haruka` `OP_UPDATE` wipes.
+- Synced `APP_VERSION` to **`0.2.2`**.
+
+---
+
 ## v0.2.1
 
 - Updated `README.md` Luminous Series table for **`LuminousRabbit v1.9.29`** (*Yosuga no Sora*) and **`LuminousRabbits v0.1.25`** (*Haruka na Sora*) — fixes ghost characters across `B*` location cuts and 4:3 sprite framing.
