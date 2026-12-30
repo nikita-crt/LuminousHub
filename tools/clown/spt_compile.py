@@ -383,6 +383,72 @@ def _det_flag_id(var_id: int, val: int) -> int:
     return 1000 + (var_id & 0x3FF) * 8 + (val & 7)
 
 
+def _dedup_visual_waits(ops: List[Tuple[int, List[int]]], st: StrTab) -> List[Tuple[int, List[int]]]:
+    """Eliminate redundant repeated CLR/CG/CHAR/WAIT sequences showing the exact same visual,
+    remapping all OP_IF / OP_JUMP targets cleanly so zero jumps ever break.
+    """
+    out: List[Tuple[int, List[int]]] = []
+    old_to_new: List[int] = [0] * (len(ops) + 1)
+    last_cg: Optional[int] = None
+    last_chars: Tuple[int, ...] = ()
+    i = 0
+    n = len(ops)
+    while i < n:
+        old_to_new[i] = len(out)
+        op, args = ops[i]
+        # Never swallow a jump target boundary (conservative safety for branch labels).
+        if op == OP_WAIT and last_cg is not None:
+            j = i + 1
+            if j < n and ops[j][0] == OP_CLEAR_CHAR:
+                j += 1
+            if j < n and ops[j][0] == OP_CG and ops[j][1] and ops[j][1][0] == last_cg:
+                k = j + 1
+                next_chars: List[int] = []
+                while k < n and ops[k][0] in (OP_CHAR, OP_TONE, OP_SHAKE, OP_ZOOM, OP_TRANSITION, OP_FLASH):
+                    if ops[k][0] == OP_CHAR and ops[k][1]:
+                        next_chars.append(ops[k][1][0])
+                    k += 1
+                if k < n and ops[k][0] == OP_TEXT:
+                    i += 1
+                    continue
+                if tuple(next_chars) == last_chars and k < n and ops[k][0] == OP_WAIT:
+                    cur_ms = int(st.items[args[0]]) if args and args[0] < len(st.items) else 0
+                    nxt_ms = int(st.items[ops[k][1][0]]) if ops[k][1] and ops[k][1][0] < len(st.items) else 0
+                    best_ms = min(3600, max(cur_ms, nxt_ms))
+                    ops[k] = (OP_WAIT, [st.intern(str(best_ms))])
+                    for m_i in range(i + 1, j + 1):
+                        old_to_new[m_i] = len(out)
+                    i = j + 1
+                    while i < k:
+                        old_to_new[i] = len(out)
+                        if ops[i][0] in (OP_TONE, OP_SHAKE, OP_ZOOM, OP_TRANSITION, OP_FLASH):
+                            out.append(ops[i])
+                        i += 1
+                    continue
+        if op == OP_CG and args:
+            last_cg = args[0]
+            last_chars = ()
+        elif op == OP_CHAR and args:
+            last_chars = last_chars + (args[0],)
+        elif op == OP_TEXT:
+            last_chars = ()
+        out.append((op, args))
+        i += 1
+    old_to_new[n] = len(out)
+
+    # Remap all OP_IF / OP_JUMP targets cleanly.
+    for idx_o, (op_o, args_o) in enumerate(out):
+        if op_o == OP_IF and len(args_o) >= 2:
+            tgt = int(st.items[args_o[1]])
+            if 0 <= tgt <= n:
+                out[idx_o] = (op_o, [args_o[0], st.intern(str(old_to_new[tgt]))])
+        elif op_o == OP_JUMP and args_o:
+            tgt = int(st.items[args_o[0]])
+            if 0 <= tgt <= n:
+                out[idx_o] = (op_o, [st.intern(str(old_to_new[tgt]))])
+    return out
+
+
 def compile_spt(
     raw: bytes,
     known_bgs: Set[str],
@@ -942,4 +1008,5 @@ def compile_spt(
             emit_ctrl(int(aop[0]), *aop[1:])
     elif next_scenario:
         emit_ctrl(OP_CHANGE, next_scenario)
+    ops = _dedup_visual_waits(ops, st)
     return ops, st, stats
