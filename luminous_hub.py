@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Luminous Hub — All-in-one PSP EBOOT updater & health checker for the Luminous Series.
+"""Luminous Hub — All-in-one PSP EBOOT updater, health checker & script rebuilder for the Luminous Series.
 
-Detects your PSP Memory Stick / SD card, scans all 11 Luminous Series ports
-(Rabbit, Rabbits, Song, Milk, Prohibited, Black), checks GitHub Releases for
-the latest EBOOT.PBP, and updates them cleanly WITHOUT touching data/ or saves!
+Detects your PSP Memory Stick / SD card on Windows & Linux, scans all 11 Luminous Series ports
+(Rabbit, Rabbits, Song, Milk, Prohibited, Black, Agape, Dead, Totono, Muramasa, Clown),
+checks GitHub Releases for the latest EBOOT.PBP, and updates them cleanly WITHOUT touching
+data/ or save files.
 
 Zero copyrighted game assets are included, bundled, or uploaded (MIT License).
 """
@@ -11,22 +12,32 @@ Zero copyrighted game assets are included, bundled, or uploaded (MIT License).
 from __future__ import annotations
 
 import argparse
+import ctypes
+import importlib
+import io
 import json
 import os
+import shutil
 import ssl
 import string
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
+import webbrowser
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.1.32"
+APP_VERSION = "0.2.0"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
+
+REBUILD_SUPPORTED = ("YouMeAndLuminous", "LuminousMuramasa", "LuminousDead", "LuminousBlack")
 
 
 @dataclass(frozen=True)
@@ -55,6 +66,51 @@ PROJECTS: list[LuminousProject] = [
 ]
 
 
+def _config_path() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    return base / "LuminousHub" / "config.json"
+
+
+def load_config() -> dict:
+    p = _config_path()
+    try:
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def save_config(cfg: dict) -> None:
+    p = _config_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _no_window_kwargs() -> dict:
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {}
+
+
+def _parse_version(tag: str) -> tuple[int, ...]:
+    nums: list[int] = []
+    for part in tag.lstrip("vV").split("."):
+        try:
+            nums.append(int(part))
+        except ValueError:
+            break
+    return tuple(nums) or (0,)
+
+
 def _make_ssl_context() -> ssl.SSLContext:
     try:
         import certifi
@@ -64,25 +120,56 @@ def _make_ssl_context() -> ssl.SSLContext:
 
 
 def _is_psp_root(path: Path) -> bool:
-    return (path / "PSP").is_dir() and (
-        (path / "PSP" / "GAME").is_dir()
-        or (path / "MEMSTICK.IND").is_file()
-        or (path / "MSTK_PRO.IND").is_file()
-    )
+    try:
+        return (path / "PSP").is_dir() and (
+            (path / "PSP" / "GAME").is_dir()
+            or (path / "MEMSTICK.IND").is_file()
+            or (path / "MSTK_PRO.IND").is_file()
+        )
+    except OSError:
+        return False
 
 
 def detect_psp_roots() -> list[Path]:
     found: list[Path] = []
     if os.name == "nt":
-        for letter in string.ascii_uppercase:
-            root = Path(f"{letter}:\\")
-            if root.exists() and _is_psp_root(root):
-                found.append(root)
+        # Suppress Windows "Insert a disk into drive X:" system error popups during scan.
+        try:
+            k32 = ctypes.windll.kernel32
+            prev_mode = k32.SetErrorMode(0x0001 | 0x8000)
+            mask = int(k32.GetLogicalDrives())
+            try:
+                for idx, letter in enumerate(string.ascii_uppercase):
+                    if not (mask & (1 << idx)):
+                        continue
+                    drive = f"{letter}:\\"
+                    dtype = int(k32.GetDriveTypeW(drive))
+                    # 2 = DRIVE_REMOVABLE (USB/SD/PSP), 3 = DRIVE_FIXED (mounted image/disk)
+                    if dtype not in (2, 3):
+                        continue
+                    root = Path(drive)
+                    if _is_psp_root(root):
+                        found.append(root)
+            finally:
+                k32.SetErrorMode(prev_mode)
+            return found
+        except Exception:
+            for letter in string.ascii_uppercase:
+                root = Path(f"{letter}:\\")
+                try:
+                    if root.exists() and _is_psp_root(root):
+                        found.append(root)
+                except OSError:
+                    pass
     else:
         for base in (Path("/run/media"), Path("/media"), Path("/mnt")):
             if not base.is_dir():
                 continue
-            for child in base.iterdir():
+            try:
+                children = list(base.iterdir())
+            except PermissionError:
+                continue
+            for child in children:
                 if _is_psp_root(child):
                     found.append(child)
                 elif child.is_dir():
@@ -108,6 +195,17 @@ def resolve_psp_game_dir(raw_path: Path) -> Path:
     return raw_path
 
 
+def open_folder(path: Path) -> None:
+    if not path.exists():
+        return
+    if os.name == "nt":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
 def _read_lrpk_count(pak_path: Path) -> int:
     if not pak_path.is_file():
         return 0
@@ -131,12 +229,29 @@ def _count_movies(movies_dir: Path) -> int:
     )
 
 
-def _find_pc_video_sources(slug: str, search_root: Path) -> Optional[Path]:
-    """Locate the user's PC game folder containing op.ypf or dx.npk for video conversion."""
+def _validate_pc_source(slug: str, cand: Path) -> bool:
+    if not cand.is_dir():
+        return False
+    if slug == "LuminousBlack":
+        return (cand / "A98SYS.PAK").is_file() or (cand / "BBLACK" / "A98SYS.PAK").is_file()
+    if slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
+        return (
+            any((cand / rel).is_file() for rel in ("pac/bn.ypf", "bn.ypf", "pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf"))
+        )
+    if slug in ("YouMeAndLuminous", "LuminousMuramasa"):
+        return (cand / "script.npk").is_file()
+    return False
+
+
+def _find_pc_source_in_root(slug: str, search_root: Path) -> Optional[Path]:
+    """Locate the user's PC game folder inside a user-selected directory."""
+    if not search_root.is_dir():
+        return None
+    if _validate_pc_source(slug, search_root):
+        return search_root
     candidates: dict[str, list[Path]] = {
         "LuminousProhibited": [
             search_root / "05_Euphoria" / "Euphoria",
-            search_root / "Euphoria-00f15a8e1LO-xd" / "Euphoria",
             search_root / "Euphoria",
             search_root / "euphoria",
         ],
@@ -159,68 +274,62 @@ def _find_pc_video_sources(slug: str, search_root: Path) -> Optional[Path]:
         ],
         "LuminousMuramasa": [
             search_root / "02_Muramasa" / "Juego_Instalado",
+            search_root / "Full Metal Daemon Muramasa",
             search_root / "Muramasa",
-            search_root,
         ],
         "LuminousClown": [
             search_root / "Gore Screaming Show" / "Gore Screaming Show",
             search_root / "Gore Screaming Show",
         ],
         "LuminousBlack": [
-            search_root / "09_Bible_Black" / "Bible-Black-The-Game_Win_EN-JA_ISO-Version",
             search_root / "09_Bible_Black" / "Bible-Black-The-Game_Win_EN-JA_ISO-Version" / "BBLACK",
+            search_root / "09_Bible_Black" / "Bible-Black-The-Game_Win_EN-JA_ISO-Version",
             search_root / "09_Bible_Black",
             search_root / "BBLACK",
         ],
     }
     for cand in candidates.get(slug, []):
-        if slug == "LuminousBlack":
-            if (cand / "A98SYS.PAK").is_file() or (cand / "BBLACK" / "A98SYS.PAK").is_file():
-                return cand
-        if slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
-            if any((cand / rel).is_file() for rel in ("pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf")):
-                return cand
-        else:
-            if (cand / "dx.npk").is_file() and (cand / "script.npk").is_file():
-                return cand
+        if _validate_pc_source(slug, cand):
+            return cand
     return None
+
+
+def _copy_tree_with_progress(
+    src_dir: Path,
+    dst_dir: Path,
+    label: str,
+    progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
+) -> int:
+    files = [p for p in sorted(src_dir.rglob("*")) if p.is_file()]
+    total = max(1, len(files))
+    copied = 0
+    for idx, item in enumerate(files, 1):
+        rel = item.relative_to(src_dir)
+        dst = dst_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, dst)
+        copied += 1
+        if idx % 50 == 0 or idx == total:
+            progress_cb(f"{label} ({idx:,} / {total:,})...")
+            if frac_cb is not None:
+                frac_cb(idx / total)
+    return copied
 
 
 def _sync_game_videos_to_psp(
     proj: LuminousProject,
     psp_target: Path,
-    search_root: Path,
+    pc_dir: Path,
     progress_cb: Callable[[str], None],
 ) -> int:
-    import shutil
-    import subprocess
-    import sys
-    import tempfile
-
     if not shutil.which("ffmpeg"):
-        progress_cb("ffmpeg not installed — cannot convert videos.")
-        return 0
-    pc_dir = _find_pc_video_sources(proj.slug, search_root)
-    if not pc_dir:
+        progress_cb("ffmpeg not found in PATH — skipping video conversion.")
         return 0
     out_movies = psp_target / "data" / "movies"
-    stage_parent = search_root if search_root.is_dir() else None
-    tmp_root = Path(tempfile.mkdtemp(prefix="lhub_vid_", dir=str(stage_parent) if stage_parent else None))
+    tmp_root = Path(tempfile.mkdtemp(prefix="lhub_vid_"))
     try:
-        # Delegate to the project's own build_movies.py when available alongside search_root.
-        bm_path = Path("/mnt/BIG_GAMES/Dev/Luminous/Repos") / proj.slug / "tools" / "build_movies.py"
-        if not bm_path.is_file():
-            bm_path = Path("/mnt/BIG_GAMES") / proj.slug / "tools" / "build_movies.py"
-        py_exe = shutil.which("python3") or shutil.which("python") or ("" if getattr(sys, "frozen", False) else sys.executable)
-        ran_bm = False
-        if bm_path.is_file() and py_exe:
-            progress_cb(f"Converting {proj.title} video(s) -> PSP MPEG-1...")
-            res = subprocess.run(
-                [py_exe, str(bm_path), "--game", proj.slug, "--game-dir", str(pc_dir), "--out", str(tmp_root)],
-                check=False,
-            )
-            ran_bm = res.returncode == 0
-        if not ran_bm and proj.slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
+        if proj.slug in ("LuminousProhibited", "LuminousAgape", "LuminousDead"):
             op_src = next(
                 (pc_dir / rel for rel in ("pac/op.ypf", "pac/OP.ypf", "op.ypf", "OP.ypf") if (pc_dir / rel).is_file()),
                 None,
@@ -237,6 +346,7 @@ def _sync_game_videos_to_psp(
                         "-bf", "0", "-g", "48", "-pix_fmt", "yuv420p", "-f", "mpeg", str(odir / "video.mpg"),
                     ],
                     check=True,
+                    **_no_window_kwargs(),
                 )
                 subprocess.run(
                     [
@@ -245,17 +355,11 @@ def _sync_game_videos_to_psp(
                         "-f", "ogg", str(odir / "audio.ogg"),
                     ],
                     check=False,
+                    **_no_window_kwargs(),
                 )
                 (odir / "meta.txt").write_text("fps=24\nframes=0\nformat=mpeg1\n", encoding="utf-8")
 
-        copied = 0
-        for item in sorted(tmp_root.rglob("*")):
-            if item.is_file():
-                rel = item.relative_to(tmp_root)
-                dst = out_movies / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item, dst)
-                copied += 1
+        copied = _copy_tree_with_progress(tmp_root, out_movies, f"Copying {proj.title} videos to PSP", progress_cb)
         return _count_movies(out_movies) if copied else 0
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
@@ -274,9 +378,9 @@ def _rebuild_dead_tips_and_scripts(
     psp_target: Path,
     pc_dir: Path,
     progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
 ) -> bool:
     """Convert missing cg/tip/ chat-bubble PNGs (480x272) and recompile bn.ypf -> data/scripts/*.lrvn."""
-    import io
     from PIL import Image
 
     pac = pc_dir / "pac" if (pc_dir / "pac").is_dir() else pc_dir
@@ -287,11 +391,16 @@ def _rebuild_dead_tips_and_scripts(
     if not tools_dir:
         return False
 
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_dead_"))
+    stage_bg = work_dir / "bg"
+    stage_scripts = work_dir / "scripts"
+    stage_bg.mkdir(parents=True, exist_ok=True)
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+
     old_path = list(sys.path)
     for stale in ("ypf_extract", "ystb_compile", "pack_pak", "build_dead_data"):
         sys.modules.pop(stale, None)
     try:
-        import importlib
         sys.path.insert(0, str(tools_dir))
         ypf_extract = importlib.import_module("ypf_extract")
         build_dead_data = importlib.import_module("build_dead_data")
@@ -304,7 +413,7 @@ def _rebuild_dead_tips_and_scripts(
         out_bg.mkdir(parents=True, exist_ok=True)
         out_scripts.mkdir(parents=True, exist_ok=True)
 
-        progress_cb("Adding Dead Days cg/tip/ chat-bubble frames...")
+        progress_cb("Checking Dead Days cg/tip/ chat-bubble frames...")
         cg = ypf_extract.YpfArchive(pac / "cg.ypf")
         known_bgs = {p.stem.lower() for p in out_bg.glob("*.png")}
         known_chars = {p.stem.lower() for p in out_char.glob("*.png")} if out_char.is_dir() else set()
@@ -316,32 +425,36 @@ def _rebuild_dead_tips_and_scripts(
                     continue
                 stem = Path(norm).stem.lower()
                 known_bgs.add(stem)
-                dst = out_bg / f"{stem}.png"
-                if dst.exists():
+                if (out_bg / f"{stem}.png").exists():
                     continue
                 raw = cg.read_entry(ent, fh)
                 img = Image.open(io.BytesIO(raw)).convert("RGB")
                 if img.size != (480, 272):
                     img = img.resize((480, 272), Image.Resampling.LANCZOS)
-                img.save(dst, format="PNG", optimize=False)
+                img.save(stage_bg / f"{stem}.png", format="PNG", optimize=False)
                 added += 1
 
         known_bgm = {p.stem.lower() for p in out_bgm.glob("*.ogg")} if out_bgm.is_dir() else set()
         known_se = {p.stem.lower() for p in out_se.glob("*.ogg")} if out_se.is_dir() else set()
         known_voices: set[str] = set()
-        progress_cb(f"Added {added} tip frames — recompiling Dead Days scripts...")
+        progress_cb(f"Compiling Dead Days scripts on local disk ({added} new tip frames)...")
         build_dead_data.build_scripts(
-            pac / "bn.ypf", out_scripts, known_bgs, known_chars, known_bgm, known_se, known_voices
+            pac / "bn.ypf", stage_scripts, known_bgs, known_chars, known_bgm, known_se, known_voices
         )
+        if added:
+            _copy_tree_with_progress(stage_bg, out_bg, "Copying Dead Days tip frames to PSP", progress_cb)
+        _copy_tree_with_progress(stage_scripts, out_scripts, "Copying Dead Days scripts to PSP", progress_cb, frac_cb)
         return True
     finally:
         sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def _rebuild_black_chars_and_scripts(
     psp_target: Path,
     pc_dir: Path,
     progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
 ) -> bool:
     """Extract missing K*.EDT character sprites -> data/char/ and recompile bb01..bb11.lrvn."""
     gdir = pc_dir
@@ -354,11 +467,16 @@ def _rebuild_black_chars_and_scripts(
     if not tools_dir:
         return False
 
+    work_dir = Path(tempfile.mkdtemp(prefix="lhub_black_"))
+    stage_char = work_dir / "char"
+    stage_scripts = work_dir / "scripts"
+    stage_char.mkdir(parents=True, exist_ok=True)
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+
     old_path = list(sys.path)
     for stale in ("a98_extract", "edt_decode", "hgo_compile", "pack_pak", "build_black_data"):
         sys.modules.pop(stale, None)
     try:
-        import importlib
         sys.path.insert(0, str(tools_dir))
         a98_extract = importlib.import_module("a98_extract")
         hgo_compile = importlib.import_module("hgo_compile")
@@ -379,20 +497,23 @@ def _rebuild_black_chars_and_scripts(
         pic_raw = sys_pak.get("PIC.HGO") or sys_pak.get("pic.hgo") or b""
         pic_map = hgo_compile.parse_pic_map(pic_raw) if pic_raw else {}
 
-        progress_cb("Extracting K*.EDT character sprites -> data/char/...")
-        n_ch, valid_chars = build_black_data.build_chars(sys_pak, out_char, 4)
+        progress_cb("Extracting Bible Black sprites on local disk...")
+        n_ch, valid_chars = build_black_data.build_chars(sys_pak, stage_char, 4)
 
         valid_bgs = {p.stem.lower() for p in out_bg.glob("*.png")} if out_bg.is_dir() else set()
         valid_bgms = {p.stem.lower() for p in out_bgm.glob("*.ogg")} if out_bgm.is_dir() else set()
         valid_ses = {p.stem.lower() for p in out_se.glob("*.ogg")} if out_se.is_dir() else set()
 
-        progress_cb(f"Extracted {n_ch} sprites — recompiling Bible Black scripts...")
+        progress_cb(f"Compiling Bible Black scripts ({n_ch} sprites)...")
         build_black_data.build_scripts(
-            sys_pak, out_scripts, valid_bgs, valid_ses, valid_bgms, ref_voices, valid_chars, pic_map
+            sys_pak, stage_scripts, valid_bgs, valid_ses, valid_bgms, ref_voices, valid_chars, pic_map
         )
+        _copy_tree_with_progress(stage_char, out_char, "Copying Bible Black sprites to PSP", progress_cb)
+        _copy_tree_with_progress(stage_scripts, out_scripts, "Copying Bible Black scripts to PSP", progress_cb, frac_cb)
         return True
     finally:
         sys.path[:] = old_path
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def _rebuild_scripts_to_psp(
@@ -400,15 +521,13 @@ def _rebuild_scripts_to_psp(
     psp_target: Path,
     pc_dir: Path,
     progress_cb: Callable[[str], None],
+    frac_cb: Optional[Callable[[float], None]] = None,
 ) -> bool:
-    """Recompile only data/scripts/*.lrvn in-process using bundled compilers (zero external Python needed)."""
+    """Recompile data/scripts/*.lrvn on fast local disk first, then bulk-copy to PSP."""
     if proj.slug == "LuminousDead":
-        return _rebuild_dead_tips_and_scripts(psp_target, pc_dir, progress_cb)
+        return _rebuild_dead_tips_and_scripts(psp_target, pc_dir, progress_cb, frac_cb)
     if proj.slug == "LuminousBlack":
-        return _rebuild_black_chars_and_scripts(psp_target, pc_dir, progress_cb)
-    import importlib
-    import shutil
-    import tempfile
+        return _rebuild_black_chars_and_scripts(psp_target, pc_dir, progress_cb, frac_cb)
 
     spec = {
         "YouMeAndLuminous": ("totono", "build_totono_data"),
@@ -422,27 +541,49 @@ def _rebuild_scripts_to_psp(
     if not tools_dir:
         return False
 
-    out_scripts = psp_target / "data" / "scripts"
-    out_scripts.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="lhub_scr_"))
+    stage_data = work_dir / "stage_data"
+    stage_scripts = stage_data / "scripts"
+    stage_bg = stage_data / "bg"
+    stage_scripts.mkdir(parents=True, exist_ok=True)
+    stage_bg.mkdir(parents=True, exist_ok=True)
+
     old_path = list(sys.path)
     old_argv = list(sys.argv)
-    # Remove any previously imported sibling modules with the same names (npk3_extract/sq_compile/pack_pak).
     for stale in ("npk3_extract", "sq_compile", "pack_pak", "build_totono_data", "build_muramasa_data"):
         sys.modules.pop(stale, None)
     try:
         sys.path.insert(0, str(tools_dir))
         mod = importlib.import_module(mod_name)
-        progress_cb(f"Recompiling {proj.title} scripts/*.lrvn...")
+        progress_cb(f"Compiling {proj.title} scripts on local disk...")
         sys.argv = [
             f"{mod_name}.py",
             "--game-dir", str(pc_dir),
-            "--work", str(work_dir),
+            "--work", str(work_dir / "work"),
             "--scripts-only",
-            "--out-scripts", str(out_scripts),
+            "--out-scripts", str(stage_scripts),
         ]
         rc = mod.main()
-        return rc == 0
+        if rc != 0:
+            return False
+
+        # Bulk-copy compiled scripts + derived FX assets (fx_loading.png, fx_crt.png, meta_lines.txt) to PSP.
+        psp_data = psp_target / "data"
+        _copy_tree_with_progress(
+            stage_scripts,
+            psp_data / "scripts",
+            f"Copying {proj.title} scripts to PSP",
+            progress_cb,
+            frac_cb,
+        )
+        for extra in stage_bg.glob("fx_*.png"):
+            dst_bg = psp_data / "bg"
+            dst_bg.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(extra, dst_bg / extra.name)
+        meta_txt = stage_data / "meta_lines.txt"
+        if meta_txt.is_file():
+            shutil.copy2(meta_txt, psp_data / "meta_lines.txt")
+        return True
     finally:
         sys.argv = old_argv
         sys.path[:] = old_path
@@ -493,55 +634,88 @@ def download_and_install_eboot(
     target_dir: Path,
     eboot_url: str,
     progress_cb: Optional[Callable[[str], None]] = None,
+    frac_cb: Optional[Callable[[float], None]] = None,
 ) -> Path:
     target_dir.mkdir(parents=True, exist_ok=True)
     tmp_path = target_dir / "EBOOT.PBP.tmp"
     final_path = target_dir / "EBOOT.PBP"
     if progress_cb:
-        progress_cb(f"Downloading {eboot_url} ...")
+        progress_cb(f"Downloading {eboot_url.rsplit('/', 1)[-1]} for {target_dir.name}...")
     req = Request(eboot_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
-    with urlopen(req, timeout=60.0, context=_make_ssl_context()) as resp, tmp_path.open("wb") as out:
-        while True:
-            chunk = resp.read(65536)
-            if not chunk:
-                break
-            out.write(chunk)
-    # Sanity check PSP PBP header (\x00PBP)
-    with tmp_path.open("rb") as f:
-        magic = f.read(4)
-    if magic != b"\x00PBP":
+    try:
+        with urlopen(req, timeout=60.0, context=_make_ssl_context()) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            with tmp_path.open("wb") as out:
+                while True:
+                    chunk = resp.read(131072)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    done += len(chunk)
+                    if frac_cb is not None and total > 0:
+                        frac_cb(min(1.0, done / total))
+        with tmp_path.open("rb") as f:
+            magic = f.read(4)
+        if magic != b"\x00PBP":
+            tmp_path.unlink(missing_ok=True)
+            raise ValueError(f"Downloaded file is not a valid PSP EBOOT.PBP (magic={magic!r})")
+        tmp_path.replace(final_path)
+    except Exception:
         tmp_path.unlink(missing_ok=True)
-        raise ValueError(f"Downloaded file is not a valid PSP EBOOT.PBP (magic={magic!r})")
-    tmp_path.replace(final_path)
+        raise
     if progress_cb:
-        progress_cb(f"Updated {final_path} ({final_path.stat().st_size / 1048576:.2f} MB)")
+        progress_cb(f"Updated {target_dir.name}/EBOOT.PBP ({final_path.stat().st_size / 1048576:.2f} MB)")
     return final_path
 
 
 def launch_gui() -> int:
-    import tkinter as tk
-    from tkinter import filedialog, messagebox
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox, ttk
+    except ImportError as exc:
+        print(
+            f"Luminous Hub GUI requires Tk/tkinter ({exc}).\n"
+            "Use the prebuilt AppImage/Windows release, install system tk/python3-tk, "
+            "or run CLI mode: --list / --scan <PSP> / --update-all <PSP>",
+            file=sys.stderr,
+        )
+        return 1
 
     BG = "#0B0C12"
     PANEL = "#141622"
+    PANEL_ALT = "#1A1E2E"
     HEADER = "#1E2235"
+    BORDER = "#2B324D"
     TEXT = "#F4F6FC"
     MUTED = "#A6B0C8"
     MINT = "#7FD8A8"
     GOLD = "#E4B85A"
+    DANGER = "#E06C75"
+
+    UI_FONT = "Segoe UI" if os.name == "nt" else "Noto Sans"
 
     if os.name == "nt":
         try:
-            import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
 
+    cfg = load_config()
+    pc_dirs: dict[str, str] = dict(cfg.get("pc_dirs") or {})
+
     root = tk.Tk()
     root.title(f"Luminous Hub v{APP_VERSION} — PSP Series Updater")
-    root.geometry("820x680")
-    root.minsize(720, 480)
+    root.geometry("880x700")
+    root.minsize(760, 520)
     root.configure(bg=BG)
+
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except Exception:
+        pass
+    style.configure("Hub.Horizontal.TProgressbar", troughcolor=PANEL, background="#5C7CFA", bordercolor=BG, lightcolor="#5C7CFA", darkcolor="#5C7CFA")
 
     try:
         base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -556,44 +730,62 @@ def launch_gui() -> int:
     except Exception:
         pass
 
-    hdr = tk.Frame(root, bg=HEADER, height=66)
+    hdr = tk.Frame(root, bg=HEADER, height=70)
     hdr.pack(fill="x", side="top")
     hdr.pack_propagate(False)
     tb = tk.Frame(hdr, bg=HEADER)
     tb.pack(side="left", padx=18, pady=10)
-    tk.Label(tb, text=f"Luminous Hub  v{APP_VERSION}", font=("Segoe UI", 16, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
-    tk.Label(tb, text="All-in-one PSP EBOOT.PBP updater for all 11 Luminous Series ports  ·  Never touches saves or data/",
-             font=("Segoe UI", 9), fg=MUTED, bg=HEADER).pack(anchor="w")
-    tk.Button(hdr, text="Update Hub", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=12, pady=5,
-              command=lambda: _update_hub()).pack(side="right", padx=18)
+    tk.Label(tb, text=f"Luminous Hub  v{APP_VERSION}", font=(UI_FONT, 15, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
+    tk.Label(
+        tb,
+        text="All-in-one PSP EBOOT.PBP updater for all 11 Luminous Series ports  ·  Never touches saves or data/",
+        font=(UI_FONT, 9),
+        fg=MUTED,
+        bg=HEADER,
+    ).pack(anchor="w")
 
-    top = tk.Frame(root, bg=BG, padx=18, pady=8)
+    upd_hub_btn = tk.Button(
+        hdr, text="Update Hub", bg="#315E9E", fg="#FFFFFF", activebackground="#3E74C2", activeforeground="#FFFFFF",
+        relief="flat", font=(UI_FONT, 9, "bold"), padx=12, pady=5, cursor="hand2",
+    )
+    upd_hub_btn.pack(side="right", padx=18)
+
+    top = tk.Frame(root, bg=BG, padx=18, pady=10)
     top.pack(fill="x", side="top")
-    psp_var = tk.StringVar()
-    tk.Label(top, text="PSP / GAME folder:", font=("Segoe UI", 9, "bold"), fg=TEXT, bg=BG).pack(side="left")
-    tk.Entry(top, textvariable=psp_var, font=("Segoe UI", 9), bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
-             highlightthickness=1, highlightbackground="#2E3552", highlightcolor="#5C7CFA").pack(side="left", fill="x", expand=True, padx=8, ipady=4)
-    tk.Button(top, text="Detect PSP", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=10, pady=3,
-              command=lambda: _detect()).pack(side="left", padx=(0, 6))
-    tk.Button(top, text="Browse...", bg=PANEL, fg=TEXT, relief="flat", padx=10, pady=3,
-              command=lambda: _browse()).pack(side="left")
+    psp_var = tk.StringVar(value=str(cfg.get("last_psp_dir") or ""))
+    tk.Label(top, text="PSP / GAME:", font=(UI_FONT, 9, "bold"), fg=TEXT, bg=BG).pack(side="left")
+    tk.Entry(
+        top, textvariable=psp_var, font=(UI_FONT, 9), bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+        highlightthickness=1, highlightbackground=BORDER, highlightcolor="#5C7CFA",
+    ).pack(side="left", fill="x", expand=True, padx=8, ipady=4)
 
-    # Pack bottom bar BEFORE the scrollable list so buttons are always visible on smaller screens.
-    status_var = tk.StringVar(value="Connect your PSP in USB mode or browse to your PSP/GAME folder.")
+    detect_btn = tk.Button(top, text="Detect PSP", bg="#2B6E4E", fg="#FFFFFF", activebackground="#368760", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9), padx=10, pady=4, cursor="hand2")
+    detect_btn.pack(side="left", padx=(0, 6))
+    browse_btn = tk.Button(top, text="Browse...", bg=PANEL_ALT, fg=TEXT, activebackground="#272D45", activeforeground=TEXT, relief="flat", font=(UI_FONT, 9), padx=10, pady=4, cursor="hand2")
+    browse_btn.pack(side="left", padx=(0, 6))
+    open_btn = tk.Button(top, text="Open", bg=PANEL_ALT, fg=TEXT, activebackground="#272D45", activeforeground=TEXT, relief="flat", font=(UI_FONT, 9), padx=10, pady=4, cursor="hand2")
+    open_btn.pack(side="left")
+
+    # Pack bottom bar BEFORE the scrollable list so controls stay anchored on resize.
+    status_var = tk.StringVar(value="Detecting PSP & checking GitHub Releases...")
     bot = tk.Frame(root, bg=BG, padx=18, pady=10)
     bot.pack(fill="x", side="bottom")
-    tk.Label(bot, textvariable=status_var, font=("Segoe UI", 9), fg=MUTED, bg=BG).pack(anchor="w", pady=(0, 6))
+    prog_bar = ttk.Progressbar(bot, style="Hub.Horizontal.TProgressbar", mode="determinate", maximum=100)
+    prog_bar.pack(fill="x", pady=(0, 6))
+    tk.Label(bot, textvariable=status_var, font=(UI_FONT, 9), fg=MUTED, bg=BG).pack(anchor="w", pady=(0, 8))
     btn_row = tk.Frame(bot, bg=BG)
     btn_row.pack(fill="x")
-    tk.Button(btn_row, text="Scan PSP", bg=PANEL, fg=TEXT, relief="flat", padx=14, pady=6, command=lambda: _scan()).pack(side="left")
-    tk.Button(btn_row, text="Check Releases", bg="#315E9E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
-              command=lambda: _check_releases()).pack(side="left", padx=8)
-    tk.Button(btn_row, text="Update All Installed", bg="#2B6E4E", fg="#FFFFFF", relief="flat", padx=14, pady=6,
-              command=lambda: _update_all()).pack(side="right")
-    tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", relief="flat", padx=12, pady=6,
-              command=lambda: _update_and_add_videos()).pack(side="right", padx=(0, 8))
-    tk.Button(btn_row, text="Rebuild Scripts", bg="#8A5A28", fg="#FFFFFF", relief="flat", padx=12, pady=6,
-              command=lambda: _rebuild_scripts()).pack(side="right", padx=(0, 8))
+
+    scan_btn = tk.Button(btn_row, text="Scan PSP", bg=PANEL_ALT, fg=TEXT, activebackground="#272D45", activeforeground=TEXT, relief="flat", font=(UI_FONT, 9), padx=14, pady=6, cursor="hand2")
+    scan_btn.pack(side="left")
+    check_btn = tk.Button(btn_row, text="Check Releases", bg="#315E9E", fg="#FFFFFF", activebackground="#3E74C2", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9), padx=14, pady=6, cursor="hand2")
+    check_btn.pack(side="left", padx=8)
+    update_all_btn = tk.Button(btn_row, text="Update Outdated", bg="#2B6E4E", fg="#FFFFFF", activebackground="#368760", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9, "bold"), padx=14, pady=6, cursor="hand2")
+    update_all_btn.pack(side="right")
+    videos_btn = tk.Button(btn_row, text="Update & Add Videos", bg="#6A4498", fg="#FFFFFF", activebackground="#7E52B3", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9), padx=12, pady=6, cursor="hand2")
+    videos_btn.pack(side="right", padx=(0, 8))
+    rebuild_btn = tk.Button(btn_row, text="Rebuild Scripts", bg="#8A5A28", fg="#FFFFFF", activebackground="#A46B30", activeforeground="#FFFFFF", relief="flat", font=(UI_FONT, 9), padx=12, pady=6, cursor="hand2")
+    rebuild_btn.pack(side="right", padx=(0, 8))
 
     list_wrap = tk.Frame(root, bg=BG, padx=18)
     list_wrap.pack(fill="both", expand=True)
@@ -626,39 +818,95 @@ def launch_gui() -> int:
     canvas.pack(side="left", fill="both", expand=True)
 
     release_cache: dict[str, dict] = {}
+    scan_cache: dict[str, dict] = {}
     row_widgets: dict[str, dict] = {}
+    busy_flag = {"active": False}
+
+    action_buttons = [upd_hub_btn, detect_btn, browse_btn, scan_btn, check_btn, update_all_btn, videos_btn, rebuild_btn]
+
+    def _set_busy(active: bool, indeterminate: bool = False) -> None:
+        busy_flag["active"] = active
+        st_str = "disabled" if active else "normal"
+        for b in action_buttons:
+            b.configure(state=st_str)
+        for rw in row_widgets.values():
+            if active:
+                rw["btn"].configure(state="disabled")
+            else:
+                # Re-enable row button only when release info is present
+                slug = rw["slug"]
+                rw["btn"].configure(state="normal" if release_cache.get(slug, {}).get("eboot_url") else "disabled")
+        if active and indeterminate:
+            prog_bar.configure(mode="indeterminate")
+            prog_bar.start(12)
+        else:
+            prog_bar.stop()
+            prog_bar.configure(mode="determinate", value=0)
+
+    def _set_progress(frac: float) -> None:
+        prog_bar.stop()
+        prog_bar.configure(mode="determinate", value=int(max(0.0, min(1.0, frac)) * 100))
 
     for proj in PROJECTS:
-        row = tk.Frame(cards_frame, bg=PANEL, bd=0, highlightthickness=1, highlightbackground="#2E3552")
+        row = tk.Frame(cards_frame, bg=PANEL, bd=0, highlightthickness=1, highlightbackground=BORDER)
         row.pack(fill="x", pady=3)
         tk.Frame(row, bg=proj.accent, width=6).pack(side="left", fill="y")
         info = tk.Frame(row, bg=PANEL, padx=10, pady=5)
         info.pack(side="left", fill="x", expand=True)
-        tk.Label(info, text=f"{proj.title}  —  {proj.game_name}", font=("Segoe UI", 10, "bold"), fg=TEXT, bg=PANEL).pack(anchor="w")
-        local_lbl = tk.Label(info, text="Not scanned yet", font=("Segoe UI", 9), fg=MUTED, bg=PANEL)
+        tk.Label(info, text=f"{proj.title}  —  {proj.game_name}", font=(UI_FONT, 10, "bold"), fg=TEXT, bg=PANEL).pack(anchor="w")
+        local_lbl = tk.Label(info, text="Not scanned yet", font=(UI_FONT, 9), fg=MUTED, bg=PANEL)
         local_lbl.pack(anchor="w")
-        rel_lbl = tk.Label(row, text="Latest: —", font=("Segoe UI", 9, "bold"), fg=GOLD, bg=PANEL, padx=8)
+        rel_lbl = tk.Label(row, text="Latest: —", font=(UI_FONT, 9, "bold"), fg=GOLD, bg=PANEL, padx=8)
         rel_lbl.pack(side="left")
-        btn = tk.Button(row, text="Update EBOOT", bg="#28314A", fg="#FFFFFF", relief="flat", padx=10, pady=4,
-                        state="disabled", command=lambda p=proj: _update_one(p))
+        btn = tk.Button(
+            row, text="Update EBOOT", bg="#28314A", fg="#FFFFFF", activebackground="#364466", activeforeground="#FFFFFF",
+            relief="flat", font=(UI_FONT, 9), padx=10, pady=4, state="disabled", cursor="hand2",
+            command=lambda p=proj: _update_one(p),
+        )
         btn.pack(side="right", padx=10, pady=5)
-        row_widgets[proj.slug] = {"local": local_lbl, "rel": rel_lbl, "btn": btn}
+        row_widgets[proj.slug] = {"slug": proj.slug, "local": local_lbl, "rel": rel_lbl, "btn": btn}
 
-    def _detect():
+    def _remember_psp(path_str: str) -> None:
+        cfg["last_psp_dir"] = path_str
+        save_config(cfg)
+
+    def _remember_pc_dir(slug: str, path: Path) -> None:
+        pc_dirs[slug] = str(path)
+        cfg["pc_dirs"] = pc_dirs
+        save_config(cfg)
+
+    def _detect(silent: bool = False):
         roots = detect_psp_roots()
         if not roots:
-            messagebox.showinfo("Luminous Hub", "No PSP drive detected. Connect your PSP in USB mode and try again.")
+            if not silent:
+                messagebox.showinfo("Luminous Hub", "No PSP drive detected. Connect your PSP in USB mode and try again.")
+            elif psp_var.get().strip() and Path(psp_var.get().strip()).is_dir():
+                _scan()
+            else:
+                status_var.set("No PSP detected yet — connect your PSP in USB mode or click Browse...")
             return
-        psp_var.set(str(roots[0] / "PSP" / "GAME"))
+        gdir_str = str(roots[0] / "PSP" / "GAME")
+        psp_var.set(gdir_str)
+        _remember_psp(gdir_str)
         _scan()
 
     def _browse():
         d = filedialog.askdirectory(title="Select PSP Drive or PSP/GAME Folder")
         if d:
-            psp_var.set(str(resolve_psp_game_dir(Path(d))))
+            resolved = str(resolve_psp_game_dir(Path(d)))
+            psp_var.set(resolved)
+            _remember_psp(resolved)
             _scan()
 
-    scan_cache: dict[str, dict] = {}
+    def _open_psp():
+        raw = psp_var.get().strip()
+        if not raw:
+            return
+        gdir = resolve_psp_game_dir(Path(raw))
+        if gdir.is_dir():
+            open_folder(gdir)
+        else:
+            messagebox.showwarning("Luminous Hub", f"Folder does not exist:\n{gdir}")
 
     def _refresh_badge(proj: LuminousProject) -> tuple[int, int]:
         w = row_widgets[proj.slug]
@@ -668,16 +916,17 @@ def launch_gui() -> int:
             return (0, 0)
         tag = info["tag"]
         mb = info["eboot_size"] / 1048576.0
+        can_dl = bool(info.get("eboot_url")) and not busy_flag["active"]
         if st and st["installed"]:
             if st["eboot_ok"] and info["eboot_size"] > 0 and st["eboot_bytes"] == info["eboot_size"]:
                 w["rel"].configure(text=f"✓ Up to date ({tag})", fg=MINT)
-                w["btn"].configure(text="Reinstall", state="normal")
+                w["btn"].configure(text="Reinstall", state="normal" if can_dl else "disabled")
                 return (1, 0)
             w["rel"].configure(text=f"↑ Update available ({tag})", fg=GOLD)
-            w["btn"].configure(text="Update EBOOT", state="normal")
+            w["btn"].configure(text="Update EBOOT", state="normal" if can_dl else "disabled")
             return (0, 1)
-        w["rel"].configure(text=f"{tag} ({mb:.2f} MB)", fg=MUTED)
-        w["btn"].configure(text="Install EBOOT", state="normal")
+        w["rel"].configure(text=f"{tag} ({mb:.2f} MB)" if info["eboot_size"] else tag, fg=MUTED)
+        w["btn"].configure(text="Install EBOOT", state="normal" if can_dl else "disabled")
         return (0, 0)
 
     def _scan():
@@ -710,18 +959,21 @@ def launch_gui() -> int:
             status_var.set(f"Scanned {gdir} — found {found} / {len(PROJECTS)} Luminous games installed.")
 
     def _update_hub():
+        if busy_flag["active"]:
+            return
+        _set_busy(True, indeterminate=True)
         status_var.set("Checking GitHub Releases for Luminous Hub updates...")
 
         def work():
-            import sys
-            import webbrowser
             url = f"https://api.github.com/repos/{GITHUB_OWNER}/{HUB_REPO}/releases/latest"
             req = Request(url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
             try:
                 with urlopen(req, timeout=15, context=_make_ssl_context()) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
             except Exception as e:
-                root.after(0, lambda err=str(e): (
+                err = str(e)
+                root.after(0, lambda: (
+                    _set_busy(False),
                     status_var.set(f"Hub update check failed: {err}"),
                     messagebox.showerror("Luminous Hub", f"Could not check for updates:\n{err}"),
                 ))
@@ -729,8 +981,9 @@ def launch_gui() -> int:
 
             tag = data.get("tag_name") or ""
             html_url = data.get("html_url") or f"https://github.com/{GITHUB_OWNER}/{HUB_REPO}/releases/latest"
-            if tag == f"v{APP_VERSION}" or not tag:
+            if not tag or _parse_version(tag) <= _parse_version(APP_VERSION):
                 root.after(0, lambda: (
+                    _set_busy(False),
                     status_var.set(f"Luminous Hub is up to date (v{APP_VERSION})."),
                     messagebox.showinfo("Luminous Hub", f"You already have the latest version (v{APP_VERSION})."),
                 ))
@@ -745,25 +998,33 @@ def launch_gui() -> int:
                     req2 = Request(dl_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
                     tmp = Path(appimage_path + ".new")
                     with urlopen(req2, timeout=60, context=_make_ssl_context()) as r2:
-                        tmp.write_bytes(r2.read())
+                        total = int(r2.headers.get("Content-Length") or 0)
+                        done = 0
+                        with tmp.open("wb") as out:
+                            while True:
+                                chunk = r2.read(131072)
+                                if not chunk:
+                                    break
+                                out.write(chunk)
+                                done += len(chunk)
+                                if total > 0:
+                                    frac = done / total
+                                    root.after(0, lambda f=frac: _set_progress(f))
                     os.chmod(tmp, 0o755)
                     os.replace(tmp, appimage_path)
                     root.after(0, lambda: (
+                        _set_busy(False),
                         status_var.set(f"Updated to Luminous Hub {tag}! Restart to use it."),
                         messagebox.showinfo("Luminous Hub", f"Updated to {tag}!\nPlease close and reopen Luminous Hub."),
                     ))
                     return
                 except Exception as e:
-                    root.after(0, lambda err=str(e): messagebox.showerror("Hub Update Failed", err))
+                    err = str(e)
+                    root.after(0, lambda: (_set_busy(False), messagebox.showerror("Hub Update Failed", err)))
                     return
 
             if getattr(sys, "frozen", False) and os.name == "nt" and assets.get("LuminousHub-Windows.zip"):
                 try:
-                    import shutil
-                    import subprocess
-                    import tempfile
-                    import zipfile
-
                     dl_url = assets["LuminousHub-Windows.zip"]
                     exe_path = Path(sys.executable).resolve()
                     app_dir = exe_path.parent
@@ -772,7 +1033,18 @@ def launch_gui() -> int:
                     root.after(0, lambda: status_var.set(f"Downloading Luminous Hub {tag} for Windows..."))
                     req2 = Request(dl_url, headers={"User-Agent": f"LuminousHub/{APP_VERSION}"})
                     with urlopen(req2, timeout=120, context=_make_ssl_context()) as r2:
-                        zip_path.write_bytes(r2.read())
+                        total = int(r2.headers.get("Content-Length") or 0)
+                        done = 0
+                        with zip_path.open("wb") as out:
+                            while True:
+                                chunk = r2.read(131072)
+                                if not chunk:
+                                    break
+                                out.write(chunk)
+                                done += len(chunk)
+                                if total > 0:
+                                    frac = done / total
+                                    root.after(0, lambda f=frac: _set_progress(f))
                     extract_dir = tmp_dir / "extract"
                     with zipfile.ZipFile(zip_path, "r") as zf:
                         zf.extractall(extract_dir)
@@ -781,14 +1053,19 @@ def launch_gui() -> int:
                         new_dir = extract_dir
                     bat_path = tmp_dir / "apply_update.bat"
                     bat_path.write_text(
-                        "@echo off\n"
-                        "ping 127.0.0.1 -n 2 > nul\n"
-                        f'robocopy "{new_dir}" "{app_dir}" /E /MOVE /R:5 /W:1 > nul\n'
-                        f'start "" "{exe_path}"\n'
-                        f'rmdir /s /q "{tmp_dir}" > nul 2>&1\n',
+                        "@echo off\r\n"
+                        "setlocal\r\n"
+                        "timeout /t 2 /nobreak > nul\r\n"
+                        f'robocopy "{new_dir}" "{app_dir}" /E /MOVE /R:15 /W:1 > nul\r\n'
+                        f'start "" "{exe_path}"\r\n'
+                        f'rmdir /s /q "{tmp_dir}" > nul 2>&1\r\n',
                         encoding="utf-8",
                     )
-                    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                    flags = (
+                        getattr(subprocess, "DETACHED_PROCESS", 0)
+                        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                        | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                    )
                     subprocess.Popen(["cmd", "/c", str(bat_path)], creationflags=flags, close_fds=True)
                     root.after(0, lambda: (
                         status_var.set(f"Installing Luminous Hub {tag}... restarting."),
@@ -796,16 +1073,24 @@ def launch_gui() -> int:
                     ))
                     return
                 except Exception as e:
-                    root.after(0, lambda err=str(e): messagebox.showerror("Hub Update Failed", err))
+                    err = str(e)
+                    root.after(0, lambda: (_set_busy(False), messagebox.showerror("Hub Update Failed", err)))
                     return
 
             webbrowser.open(html_url)
-            root.after(0, lambda: status_var.set(f"Opened Luminous Hub {tag} release page in browser."))
+            root.after(0, lambda: (
+                _set_busy(False),
+                status_var.set(f"Opened Luminous Hub {tag} release page in browser."),
+            ))
 
         threading.Thread(target=work, daemon=True).start()
 
     def _check_releases():
+        if busy_flag["active"]:
+            return
+        _set_busy(True, indeterminate=True)
         status_var.set(f"Checking GitHub Releases for all {len(PROJECTS)} Luminous projects...")
+
         def work():
             with ThreadPoolExecutor(max_workers=6) as ex:
                 for proj, fut in [(p, ex.submit(fetch_latest_eboot_info, p)) for p in PROJECTS]:
@@ -814,8 +1099,10 @@ def launch_gui() -> int:
                         release_cache[proj.slug] = info
                         root.after(0, lambda p=proj: _refresh_badge(p))
                     except Exception:
-                        root.after(0, lambda p=proj: row_widgets[p.slug]["rel"].configure(text="Error", fg=GOLD))
+                        root.after(0, lambda p=proj: row_widgets[p.slug]["rel"].configure(text="Error", fg=DANGER))
+
             def finish():
+                _set_busy(False)
                 up_to_date = 0
                 outdated = 0
                 for p in PROJECTS:
@@ -826,10 +1113,14 @@ def launch_gui() -> int:
                     status_var.set(f"Releases checked — {up_to_date} up to date  ·  {outdated} update(s) available.")
                 else:
                     status_var.set("Latest releases loaded! Click Scan PSP to compare against your PSP.")
+
             root.after(0, finish)
+
         threading.Thread(target=work, daemon=True).start()
 
     def _update_one(proj: LuminousProject):
+        if busy_flag["active"]:
+            return
         raw = psp_var.get().strip()
         if not raw:
             messagebox.showwarning("Luminous Hub", "Select a PSP/GAME folder first.")
@@ -840,130 +1131,199 @@ def launch_gui() -> int:
             return
         gdir = resolve_psp_game_dir(Path(raw))
         target = gdir / proj.slug
+        _set_busy(True)
+
         def work():
             try:
-                download_and_install_eboot(target, info["eboot_url"],
-                                           lambda m: root.after(0, lambda msg=m: status_var.set(msg)))
-                root.after(0, lambda: (_scan(), messagebox.showinfo("Luminous Hub", f"Updated {proj.title} to {info['tag']}!")))
+                download_and_install_eboot(
+                    target,
+                    info["eboot_url"],
+                    lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
+                    lambda f: root.after(0, lambda fr=f: _set_progress(fr)),
+                )
+                root.after(0, lambda: (
+                    _set_busy(False),
+                    _scan(),
+                    messagebox.showinfo("Luminous Hub", f"Updated {proj.title} to {info['tag']}!"),
+                ))
             except Exception as e:
-                root.after(0, lambda err=str(e): messagebox.showerror("Update Failed", err))
+                err = str(e)
+                root.after(0, lambda: (_set_busy(False), status_var.set(f"Update failed: {err}"), messagebox.showerror("Update Failed", err)))
+
         threading.Thread(target=work, daemon=True).start()
 
     def _update_all():
+        if busy_flag["active"]:
+            return
         raw = psp_var.get().strip()
         if not raw or not release_cache:
             messagebox.showwarning("Luminous Hub", "Scan your PSP and click Check Releases first.")
             return
         gdir = resolve_psp_game_dir(Path(raw))
+        _set_busy(True)
+
         def work():
             updated = 0
+            skipped = 0
+            errors: list[str] = []
+            todo: list[tuple[LuminousProject, dict, dict]] = []
             for proj in PROJECTS:
                 st = scan_project(gdir, proj)
                 info = release_cache.get(proj.slug)
-                if st["installed"] and info and info.get("eboot_url"):
-                    download_and_install_eboot(st["target"], info["eboot_url"],
-                                               lambda m: root.after(0, lambda msg=m: status_var.set(msg)))
+                if not (st["installed"] and info and info.get("eboot_url")):
+                    continue
+                if st["eboot_ok"] and info["eboot_size"] > 0 and st["eboot_bytes"] == info["eboot_size"]:
+                    skipped += 1
+                    continue
+                todo.append((proj, st, info))
+
+            total = max(1, len(todo))
+            for idx, (proj, st, info) in enumerate(todo):
+                try:
+                    download_and_install_eboot(
+                        st["target"],
+                        info["eboot_url"],
+                        lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
+                        lambda f, i=idx: root.after(0, lambda fr=(i + f) / total: _set_progress(fr)),
+                    )
                     updated += 1
-            root.after(0, lambda: (_scan(), messagebox.showinfo("Luminous Hub", f"Updated {updated} installed EBOOT.PBP file(s)!")))
+                except Exception as exc:
+                    errors.append(f"{proj.title}: {exc}")
+
+            msg = f"Updated: {updated}\nAlready up to date: {skipped}"
+            if errors:
+                msg += "\n\nFailed:\n• " + "\n• ".join(errors)
+            root.after(0, lambda: (
+                _set_busy(False),
+                _scan(),
+                messagebox.showinfo("Luminous Hub", msg),
+            ))
+
         threading.Thread(target=work, daemon=True).start()
 
+    def _pick_pc_source(proj: LuminousProject, shared_root: Optional[Path] = None) -> Optional[Path]:
+        saved = pc_dirs.get(proj.slug)
+        if saved and _validate_pc_source(proj.slug, Path(saved)):
+            return Path(saved)
+        if shared_root is not None:
+            found = _find_pc_source_in_root(proj.slug, shared_root)
+            if found:
+                _remember_pc_dir(proj.slug, found)
+                return found
+        picked = filedialog.askdirectory(title=f"Select your PC copy folder for {proj.game_name}")
+        if not picked:
+            return None
+        cand = Path(picked)
+        found = _find_pc_source_in_root(proj.slug, cand)
+        if not found:
+            messagebox.showwarning("Luminous Hub", f"Required PC game files not found in:\n{cand}\n\nSkipping {proj.title}.")
+            return None
+        _remember_pc_dir(proj.slug, found)
+        return found
+
     def _update_and_add_videos():
+        if busy_flag["active"]:
+            return
         raw = psp_var.get().strip()
         if not raw:
             messagebox.showwarning("Luminous Hub", "Connect your PSP or select your PSP/GAME folder first.")
             return
-        default_root = Path("/mnt/BIG_GAMES/YosugaNoSoraPSP-work")
-        search_root = default_root if default_root.is_dir() else Path(filedialog.askdirectory(title="Select Folder Containing Your PC Game Copies") or "")
-        if not str(search_root) or not search_root.is_dir():
+        picked_root = filedialog.askdirectory(title="Select Folder Containing Your PC Game Copies (for Videos)")
+        if not picked_root:
             return
+        search_root = Path(picked_root)
         gdir = resolve_psp_game_dir(Path(raw))
+        _set_busy(True, indeterminate=True)
 
         def work():
             updated = 0
             vid_games = 0
+            errors: list[str] = []
             for proj in PROJECTS:
                 st = scan_project(gdir, proj)
                 if not st["installed"]:
                     continue
                 info = release_cache.get(proj.slug)
-                if info and info.get("eboot_url"):
-                    download_and_install_eboot(st["target"], info["eboot_url"],
-                                               lambda m: root.after(0, lambda msg=m: status_var.set(msg)))
-                    updated += 1
+                if info and info.get("eboot_url") and not (
+                    st["eboot_ok"] and info["eboot_size"] > 0 and st["eboot_bytes"] == info["eboot_size"]
+                ):
+                    try:
+                        download_and_install_eboot(
+                            st["target"],
+                            info["eboot_url"],
+                            lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
+                        )
+                        updated += 1
+                    except Exception as exc:
+                        errors.append(f"{proj.title} EBOOT: {exc}")
                 if proj.has_videos and proj.slug not in ("LuminousRabbit", "LuminousRabbits") and st["movies"] == 0:
-                    nv = _sync_game_videos_to_psp(
-                        proj, st["target"], search_root,
-                        lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
-                    )
-                    if nv > 0:
-                        vid_games += 1
+                    pc_dir = _find_pc_source_in_root(proj.slug, search_root)
+                    if pc_dir:
+                        try:
+                            nv = _sync_game_videos_to_psp(
+                                proj,
+                                st["target"],
+                                pc_dir,
+                                lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
+                            )
+                            if nv > 0:
+                                vid_games += 1
+                        except Exception as exc:
+                            errors.append(f"{proj.title} videos: {exc}")
+            summary = f"Updated EBOOTs: {updated}\nAdded PSP MPEG-1 videos to {vid_games} game(s)."
+            if errors:
+                summary += "\n\nErrors:\n• " + "\n• ".join(errors)
             root.after(0, lambda: (
+                _set_busy(False),
                 _scan(),
-                messagebox.showinfo(
-                    "Luminous Hub",
-                    f"Done!\nUpdated EBOOTs: {updated}\nAdded PSP MPEG-1 videos to {vid_games} game(s).",
-                ),
+                messagebox.showinfo("Luminous Hub", summary),
             ))
 
         threading.Thread(target=work, daemon=True).start()
 
     def _rebuild_scripts():
+        if busy_flag["active"]:
+            return
         raw = psp_var.get().strip()
         if not raw:
             messagebox.showwarning("Luminous Hub", "Connect your PSP or select your PSP/GAME folder first.")
             return
         gdir = resolve_psp_game_dir(Path(raw))
-        default_root = Path("/mnt/BIG_GAMES/Dev/Luminous/Contenido")
-        if not default_root.is_dir():
-            default_root = Path("/mnt/BIG_GAMES/YosugaNoSoraPSP-work")
 
         targets: list[tuple[LuminousProject, dict, Path]] = []
         for proj in PROJECTS:
-            if proj.slug not in ("YouMeAndLuminous", "LuminousMuramasa", "LuminousDead", "LuminousBlack"):
+            if proj.slug not in REBUILD_SUPPORTED:
                 continue
             st = scan_project(gdir, proj)
             if not st["installed"]:
                 continue
-            pc_dir = _find_pc_video_sources(proj.slug, default_root) if default_root.is_dir() else None
-            if not pc_dir:
-                picked = filedialog.askdirectory(
-                    title=f"Select your PC copy folder for {proj.game_name}"
-                )
-                if not picked:
-                    continue
-                cand = Path(picked)
-                if proj.slug == "LuminousBlack":
-                    ok = (cand / "A98SYS.PAK").is_file() or (cand / "BBLACK" / "A98SYS.PAK").is_file()
-                    if not ok:
-                        messagebox.showwarning("Luminous Hub", f"Could not find A98SYS.PAK in:\n{cand}\n\nSkipping {proj.title}.")
-                        continue
-                elif proj.slug == "LuminousDead":
-                    ok = (cand / "pac" / "bn.ypf").is_file() or (cand / "bn.ypf").is_file()
-                    if not ok:
-                        messagebox.showwarning("Luminous Hub", f"Could not find bn.ypf in:\n{cand}\n\nSkipping {proj.title}.")
-                        continue
-                elif not (cand / "script.npk").is_file():
-                    messagebox.showwarning(
-                        "Luminous Hub",
-                        f"Could not find script.npk in:\n{cand}\n\nSkipping {proj.title}.",
-                    )
-                    continue
-                pc_dir = cand
-            targets.append((proj, st, pc_dir))
+            pc_dir = _pick_pc_source(proj)
+            if pc_dir:
+                targets.append((proj, st, pc_dir))
 
         if not targets:
-            messagebox.showinfo("Luminous Hub", "No installed Totono / Muramasa / Dead Days / Bible Black games selected.")
+            messagebox.showinfo(
+                "Luminous Hub",
+                "No installed Totono / Muramasa / Dead Days / Bible Black games selected.",
+            )
             return
 
+        _set_busy(True)
+
         def work():
-            rebuilt = []
-            errors = []
-            for proj, st, pc_dir in targets:
+            rebuilt: list[str] = []
+            errors: list[str] = []
+            total = max(1, len(targets))
+            for idx, (proj, st, pc_dir) in enumerate(targets):
                 try:
-                    if _rebuild_scripts_to_psp(
-                        proj, st["target"], pc_dir,
+                    ok = _rebuild_scripts_to_psp(
+                        proj,
+                        st["target"],
+                        pc_dir,
                         lambda m: root.after(0, lambda msg=m: status_var.set(msg)),
-                    ):
+                        lambda f, i=idx: root.after(0, lambda fr=(i + f) / total: _set_progress(fr)),
+                    )
+                    if ok:
                         rebuilt.append(proj.title)
                     else:
                         errors.append(proj.title)
@@ -971,11 +1331,12 @@ def launch_gui() -> int:
                     errors.append(f"{proj.title}: {exc}")
             parts = []
             if rebuilt:
-                parts.append(f"Recompiled scripts/*.lrvn for:\n• " + "\n• ".join(rebuilt))
+                parts.append("Recompiled scripts/*.lrvn for:\n• " + "\n• ".join(rebuilt))
             if errors:
                 parts.append("Failed:\n• " + "\n• ".join(errors))
             summary = "\n\n".join(parts) or "No scripts rebuilt."
             root.after(0, lambda: (
+                _set_busy(False),
                 _scan(),
                 status_var.set("Script rebuild finished."),
                 messagebox.showinfo("Luminous Hub", summary),
@@ -983,15 +1344,29 @@ def launch_gui() -> int:
 
         threading.Thread(target=work, daemon=True).start()
 
+    upd_hub_btn.configure(command=_update_hub)
+    detect_btn.configure(command=_detect)
+    browse_btn.configure(command=_browse)
+    open_btn.configure(command=_open_psp)
+    scan_btn.configure(command=_scan)
+    check_btn.configure(command=_check_releases)
+    update_all_btn.configure(command=_update_all)
+    videos_btn.configure(command=_update_and_add_videos)
+    rebuild_btn.configure(command=_rebuild_scripts)
+
+    # Auto-detect PSP and fetch latest GitHub releases right after the window appears.
+    root.after(180, lambda: (_detect(silent=True), _check_releases()))
     root.mainloop()
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Luminous Hub — PSP Series EBOOT Updater")
+    ap = argparse.ArgumentParser(description="Luminous Hub — PSP Series EBOOT Updater & Script Rebuilder")
+    ap.add_argument("--version", action="version", version=f"Luminous Hub {APP_VERSION}")
     ap.add_argument("--list", action="store_true", help="List all Luminous Series projects & latest GitHub releases")
     ap.add_argument("--scan", type=Path, help="Scan a PSP drive or PSP/GAME folder")
-    ap.add_argument("--update-all", type=Path, help="Update EBOOT.PBP for every installed Luminous game on a PSP")
+    ap.add_argument("--update-all", type=Path, help="Update outdated EBOOT.PBP files for installed Luminous games")
+    ap.add_argument("--force", action="store_true", help="Force re-download even when EBOOT size already matches")
     args = ap.parse_args()
 
     if args.list:
@@ -1018,10 +1393,18 @@ def main() -> int:
         gdir = resolve_psp_game_dir(args.update_all)
         for p in PROJECTS:
             st = scan_project(gdir, p)
-            if st["installed"]:
+            if not st["installed"]:
+                continue
+            try:
                 info = fetch_latest_eboot_info(p)
-                if info.get("eboot_url"):
-                    download_and_install_eboot(st["target"], info["eboot_url"], print)
+                if not info.get("eboot_url"):
+                    continue
+                if not args.force and st["eboot_ok"] and info["eboot_size"] > 0 and st["eboot_bytes"] == info["eboot_size"]:
+                    print(f"  {p.slug:20s}  already up to date ({info['tag']})")
+                    continue
+                download_and_install_eboot(st["target"], info["eboot_url"], print)
+            except Exception as exc:
+                print(f"  {p.slug:20s}  ERROR: {exc}")
         return 0
 
     return launch_gui()

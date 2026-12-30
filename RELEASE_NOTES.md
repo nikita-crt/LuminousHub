@@ -1,3 +1,17 @@
+## v0.2.0
+
+- **Critical Windows & Linux packaging fix (`build.yml`, `packaging/appimage/build.sh`):** added **`zstandard`** (`--collect-all zstandard`) to both Windows `.exe` and Linux `.AppImage` builds so in-process **`Rebuild Scripts`** for *Totono* and *Muramasa* works reliably on all zstd-compressed NPK3 archives.
+- **Full `luminous_hub.py` renovation (Windows & Linux):**
+  - **Safe Windows PSP detection:** uses `GetLogicalDrives()` + `GetDriveTypeW()` (`DRIVE_REMOVABLE`/`DRIVE_FIXED`) + `SetErrorMode(SEM_FAILCRITICALERRORS)` — zero hangs or "Insert a disk" popups on empty card/optical readers.
+  - **Fast USB-safe `Rebuild Scripts`:** compiles all scripts/assets on fast local disk first, then bulk-copies to the PSP with live progress bar (including Totono's `fx_loading.png`, `fx_crt.png`, and `meta_lines.txt`).
+  - **Smart `Update Outdated`:** skips games already matching latest release size, catches per-game errors cleanly, and supports `--force` + `--version` in CLI.
+  - **Busy lock + live `ttk.Progressbar`:** prevents concurrent double-click writes on FAT32.
+  - **Zero hardcoded personal paths:** persists remembered PSP path and per-game PC source folders cleanly in `%APPDATA%/LuminousHub/config.json` (Windows) / `~/.config/LuminousHub/config.json` (Linux).
+  - **UX polish:** auto-detects PSP and checks releases on startup, cross-platform fonts (`Segoe UI` / `Noto Sans`), **Open** PSP folder button, silent `CREATE_NO_WINDOW` subprocesses on Windows, hardened Windows self-update retry script, and clean CLI fallback message if `tkinter` is unavailable.
+- Synced `README.md` Luminous Series table to all latest tags and bumped `APP_VERSION` to **`0.2.0`**.
+
+---
+
 ## v0.1.32
 
 - Documented the **deferred FX start-clock rule** in `PERF_OPTIMIZATION_PROTOCOL.md` (use `-1.f`/`-2.f` sentinels so PSP Memory Stick I/O never eats animation durations, gate blocking loading cards at the top of `render()`, and pause typewriter during `in_transition`).

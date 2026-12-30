@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Builds LuminousHub-x86_64.AppImage — all-in-one PSP EBOOT.PBP updater
-# for all 6 Luminous Series ports. Zero copyrighted game assets!
+# for all 11 Luminous Series ports. Zero copyrighted game assets!
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="${1:-$ROOT/dist_linux}"
@@ -22,6 +22,7 @@ PY="${PYTHON:-python3}"
   --specpath "$SETUP_STAGE" \
   --collect-data certifi \
   --collect-all cryptography \
+  --collect-all zstandard \
   --add-data "$ROOT/assets/logo_120.png:." \
   --add-data "$ROOT/tools/totono:tools/totono" \
   --add-data "$ROOT/tools/muramasa:tools/muramasa" \
