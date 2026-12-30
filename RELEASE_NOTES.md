@@ -1,3 +1,10 @@
+## v0.1.32
+
+- Documented the **deferred FX start-clock rule** in `PERF_OPTIMIZATION_PROTOCOL.md` (use `-1.f`/`-2.f` sentinels so PSP Memory Stick I/O never eats animation durations, gate blocking loading cards at the top of `render()`, and pause typewriter during `in_transition`).
+- Updated `README.md` table (`YouMeAndLuminous v0.3.19`, `LuminousMuramasa v0.1.27`) and synced `APP_VERSION` to **`0.1.32`**.
+
+---
+
 ## v0.1.31
 
 - Documented the **PSP GU 16-pixel texture stride rule** in `PERF_OPTIMIZATION_PROTOCOL.md` (never create `1×N` / `N×1` static `SDL_Texture`s on PSP GU — use 16px-aligned widths or `8–14` solid `fill()` bands to prevent VRAM garbage stripes on real hardware).
