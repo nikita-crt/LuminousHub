@@ -1,3 +1,10 @@
+## v0.2.4
+
+- Updated `README.md` Luminous Series table for **Lote 3 P1 Deferred FX Clocks + Performance** across all 11 ports (`LuminousRabbit v1.9.32`, `LuminousRabbits v0.1.28`, `LuminousSong v0.1.26`, `LuminousMilk v0.1.22`, `LuminousProhibited v0.1.26`, `LuminousBlack v0.1.28`, `LuminousAgape v0.1.27`, `LuminousDead v0.1.27`, `YouMeAndLuminous v0.3.22`, `LuminousMuramasa v0.1.30`, `LuminousClown v0.1.27`) — deferred `-1.f`/`-2.f` FX clocks, Confirm (`X`) transition completion without skipping unread text, `SoftText` `ColorMod` VRAM halving + `wrap_px` LRU cache, major draw-call reductions (`Black` 325->2, `Rabbit`/`Rabbits` 74->17, `Clown` 46->1, `Agape` 24->8), and autosave every 25 lines.
+- Synced `APP_VERSION` to **`0.2.4`**.
+
+---
+
 ## v0.2.3
 
 - Updated `README.md` Luminous Series table for **Lote 2 P0 Save/Load + VRAM Fixes** across all 11 ports (`LuminousRabbit v1.9.31`, `LuminousRabbits v0.1.27`, `LuminousSong v0.1.25`, `LuminousMilk v0.1.21`, `LuminousProhibited v0.1.25`, `LuminousBlack v0.1.27`, `LuminousAgape v0.1.26`, `LuminousDead v0.1.26`, `YouMeAndLuminous v0.3.21`, `LuminousMuramasa v0.1.29`, `LuminousClown v0.1.26`) — memory-only save/load replay (zero intermediate Memory Stick I/O), `C <last_select>` branch replay, `OP_BLACKOUT`/location-cut sprite clearing, FX/camera/zoom/veil/plaque/NVL restore, Totono split loading/CRT VRAM cleanup, and `std::stable_sort` Z-order.
