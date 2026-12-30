@@ -1,3 +1,10 @@
+## v0.1.30
+
+- Synced bundled **`tools/totono/sq_compile.py`** with **`YouMeAndLuminous v0.3.17`** (exact PC `function_tt.nut` timings: `2000ms` `meta_loading` + `1000ms` `mosaic` = `3.0s`, `1000ms` `MetaScene` CRT eyelids, and `fx_crt.png` at `80%` alpha).
+- Updated `README.md` project table and synced `APP_VERSION` to **`0.1.30`**.
+
+---
+
 ## v0.1.29
 
 - Synced bundled **`tools/muramasa/sq_compile.py`** with **`LuminousMuramasa v0.1.25`** (unlocking `18,248` FX instructions across all `883` Muramasa scenes: `7,468` persistent `veil_*` FX, `3,697` `OP_CAMERA` pans, `3,566` `OP_ZOOM` permille zooms, `2,214` `OP_TRANSITION` wipes incl. `blind`/`circle`/`slide_*`, `1,303` `OP_SHAKE`, overlay layer stack, and `OP_CG` deduplication).
