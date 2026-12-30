@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
-APP_VERSION = "0.2.2"
+APP_VERSION = "0.2.3"
 GITHUB_OWNER = "nikita-crt"
 HUB_REPO = "LuminousHub"
 

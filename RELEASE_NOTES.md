@@ -1,3 +1,10 @@
+## v0.2.3
+
+- Updated `README.md` Luminous Series table for **Lote 2 P0 Save/Load + VRAM Fixes** across all 11 ports (`LuminousRabbit v1.9.31`, `LuminousRabbits v0.1.27`, `LuminousSong v0.1.25`, `LuminousMilk v0.1.21`, `LuminousProhibited v0.1.25`, `LuminousBlack v0.1.27`, `LuminousAgape v0.1.26`, `LuminousDead v0.1.26`, `YouMeAndLuminous v0.3.21`, `LuminousMuramasa v0.1.29`, `LuminousClown v0.1.26`) — memory-only save/load replay (zero intermediate Memory Stick I/O), `C <last_select>` branch replay, `OP_BLACKOUT`/location-cut sprite clearing, FX/camera/zoom/veil/plaque/NVL restore, Totono split loading/CRT VRAM cleanup, and `std::stable_sort` Z-order.
+- Synced `APP_VERSION` to **`0.2.3`**.
+
+---
+
 ## v0.2.2
 
 - Updated `README.md` Luminous Series table for **Lote 1 P0 Engine Fixes** (`LuminousProhibited v0.1.24`, `LuminousAgape v0.1.25`, `LuminousDead v0.1.25`, `LuminousBlack v0.1.26`, `LuminousRabbit v1.9.30`, `LuminousRabbits v0.1.26`) — fixes `char_slot_key` collisions/pose-clones, PSP GU `>512 px` sprite clamping, `Bible Black` ghost characters, `Maggot Baits` camera double-division, and `Yosuga`/`Haruka` `OP_UPDATE` wipes.
