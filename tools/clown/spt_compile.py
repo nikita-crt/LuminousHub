@@ -445,6 +445,11 @@ def compile_spt(
     hitret_id = 1
     last_bgm = ""
     layer_rect_xy: Dict[int, Tuple[int, int]] = {}
+    last_char_leaf_idx: Dict[int, int] = {}
+    last_bg_leaf_idx: Dict[int, int] = {}
+    layer_char_id: Dict[int, str] = {}
+    tone_active = False
+    next_jumps: List[int] = []
     var_to_flags: Dict[int, Dict[int, int]] = {}
 
     def alloc_flag(var_id: int, val: int) -> int:
@@ -456,6 +461,8 @@ def compile_spt(
         if leaf_buf:
             ops.extend(_coalesce_beat_ops(leaf_buf))
             leaf_buf.clear()
+        last_char_leaf_idx.clear()
+        last_bg_leaf_idx.clear()
 
     def emit_leaf(op: int, *args: str) -> None:
         leaf_buf.append((op, [st.intern(str(a)) for a in args]))
@@ -467,7 +474,7 @@ def compile_spt(
         return idx_o
 
     def emit_media_or_msg(w: Tuple[int, ...]) -> None:
-        nonlocal pending_voice, hitret_id, last_bgm
+        nonlocal pending_voice, hitret_id, last_bgm, tone_active
         cmd = w[1] & 0xFFFF
         sub = w[2] if len(w) > 2 else 0
 
@@ -494,7 +501,7 @@ def compile_spt(
         if cmd == 6 and sub == 0x22220004 and len(w) >= 5:
             if any(op_i == OP_CG for op_i, _ in leaf_buf):
                 frames = max(1, min(120, w[4]))
-                if frames >= 8:
+                if frames >= 20:
                     emit_ctrl(OP_WAIT, str(min(1800, frames * 16)))
             return
 
@@ -540,18 +547,41 @@ def compile_spt(
         if sub_lo == 0x0011:
             return
 
-        # CLEARALLEFFECT (0x33330012): clear all active layers/sprites.
+        # CLEARALLEFFECT (0x33330012): clear all active layers/sprites and reset active tone.
         if sub_lo == 0x0012:
             emit_leaf(OP_CLEAR_CHAR, "")
+            if tone_active:
+                emit_leaf(OP_TONE, "none")
+                tone_active = False
             layer_rect_xy.clear()
+            layer_char_id.clear()
+            last_char_leaf_idx.clear()
+            last_bg_leaf_idx.clear()
+            return
+
+        # CLEAREFFECTLAYER (0x33330014, argc=1, layer): selectively remove sprite on that layer.
+        if sub_lo == 0x0014 and len(w) >= 5:
+            cl = w[4]
+            if cl in layer_char_id:
+                emit_leaf(OP_CLEAR_CHAR, layer_char_id.pop(cl))
+            layer_rect_xy.pop(cl, None)
+            last_char_leaf_idx.pop(cl, None)
+            last_bg_leaf_idx.pop(cl, None)
             return
 
         # SETEFFECTRECT (0x33330016, argc=9, layer, dstFrom x,y,w,h, dstTo x,y,w,h)
+        # Note: in System-nnn, SETEFFECTRECT ALWAYS follows LOADDWQ (696:0 in 01.spt),
+        # so retroactively patch the just-emitted OP_CHAR for this layer!
         if sub_lo == 0x0016 and len(w) >= 13:
             lr_idx = w[4]
             to_x = struct.unpack("<i", struct.pack("<I", w[9]))[0]
             to_y = struct.unpack("<i", struct.pack("<I", w[10]))[0]
             layer_rect_xy[lr_idx] = (to_x, to_y)
+            cidx = last_char_leaf_idx.get(lr_idx)
+            if cidx is not None and cidx < len(leaf_buf) and leaf_buf[cidx][0] == OP_CHAR:
+                op_c, args_c = leaf_buf[cidx]
+                if len(args_c) >= 4:
+                    leaf_buf[cidx] = (op_c, [args_c[0], st.intern(str(to_x)), st.intern(str(to_y)), args_c[3]])
             return
 
         # Screen FX & transitions (0x33330013, argc, layer, mode, ...)
@@ -620,10 +650,31 @@ def compile_spt(
                 if sx_start != sx_end:
                     emit_leaf(OP_ZOOM, str(sx_start), str(sx_end), str(frames * 16))
                     stats["fx"] += 1
+            elif mode == 66:
+                # EFFECT_BUFFER: hidden preload into buffer layer — drop any just-emitted OP_CG on this layer!
+                bidx = last_bg_leaf_idx.pop(fx_layer, None)
+                if bidx is not None and bidx < len(leaf_buf) and leaf_buf[bidx][0] == OP_CG:
+                    leaf_buf[bidx] = (OP_CLEAR_CHAR, [st.intern("__noop__")])
+                    # Remove the sentinel cleanly
+                    leaf_buf.pop(bidx)
+                    # Adjust tracked indices after pop
+                    for k_l, v_i in list(last_char_leaf_idx.items()):
+                        if v_i > bidx:
+                            last_char_leaf_idx[k_l] = v_i - 1
+                    for k_l, v_i in list(last_bg_leaf_idx.items()):
+                        if v_i > bidx:
+                            last_bg_leaf_idx[k_l] = v_i - 1
+                return
             elif mode == 55:
                 # EFFECT_OLDFILM -> warm sepia film tone
                 emit_leaf(OP_TONE, "sepia")
+                tone_active = True
                 stats["fx"] += 1
+            elif mode == 0 and tone_active and fx_layer in (5, 6):
+                # Clearing EFFECT_OLDFILM layer restores normal color tone.
+                emit_leaf(OP_TONE, "none")
+                tone_active = False
+                return
             elif mode == 29 and len(w) >= 7:
                 # EFFECT_SUNA -> static/noise transition
                 emit_leaf(OP_TRANSITION, "noise", "420")
@@ -638,17 +689,31 @@ def compile_spt(
                 raw_name = strs[si].strip()
                 low = raw_name.lower()
                 if low in known_bgs:
+                    # Skip sky cloud strips (bgk*) on secondary layers (EFFECT_CLOUD) so they never replace BG!
+                    if layer >= 1 and low.startswith("bgk"):
+                        return
+                    if tone_active and low.startswith("bg") and not low.startswith("bgop"):
+                        emit_leaf(OP_TONE, "none")
+                        tone_active = False
                     emit_leaf(OP_CLEAR_CHAR, "")
+                    layer_char_id.clear()
+                    last_char_leaf_idx.clear()
                     emit_leaf(OP_CG, low)
+                    last_bg_leaf_idx[layer] = len(leaf_buf) - 1
                     stats["bgs"] += 1
                 elif low in known_cgs:
                     emit_leaf(OP_CLEAR_CHAR, "")
+                    layer_char_id.clear()
+                    last_char_leaf_idx.clear()
                     emit_leaf(OP_CG, low)
+                    last_bg_leaf_idx[layer] = len(leaf_buf) - 1
                     stats["cgs"] += 1
                 elif low in char_map and re.match(r"^ta\d{2}", low):
-                    # Only real standing character sprites (ta01..ta20*); pass real SETEFFECTRECT coords.
-                    rx, ry = layer_rect_xy.get(layer, (0, 0))
-                    emit_leaf(OP_CHAR, char_map[low], str(rx), str(ry), str(max(1, min(4, layer))))
+                    # Only real standing character sprites (ta01..ta20*); patched by following SETEFFECTRECT.
+                    astem = char_map[low]
+                    emit_leaf(OP_CHAR, astem, "0", "0", str(max(1, min(4, layer))))
+                    last_char_leaf_idx[layer] = len(leaf_buf) - 1
+                    layer_char_id[layer] = astem
                     stats["chars"] += 1
 
     # Check if valid story table exists (all real System-nnn SPT files have story_cnt >= 2 & story[0] = main()).
@@ -704,8 +769,14 @@ def compile_spt(
                 cmd = w[1] & 0xFFFF
                 sub = w[2] if len(w) > 2 else 0
 
-                if cmd == 2 and sub in (0x55560006, 0x55560007):
-                    # NEXT / RET from current story block
+                if cmd == 2 and sub == 0x55560007:
+                    # RETURN from current CALL_STORY block
+                    break
+
+                if cmd == 2 and sub == 0x55560006:
+                    # NEXT: exit this entire SPT script immediately (e.g. op1 CASE 2 "Skip" & end of story[2])
+                    if len(stack) > 1 or in_case:
+                        next_jumps.append(emit_ctrl(OP_JUMP, "0"))
                     break
 
                 if cmd == 2 and sub == 0x5556000B:
@@ -838,6 +909,9 @@ def compile_spt(
         s0, s1 = story_ranges[0]
         compile_range(s0, s1, {0})
         flush_leaf()
+        end_script_pc = len(ops)
+        for nj in next_jumps:
+            ops[nj] = (OP_JUMP, [st.intern(str(end_script_pc))])
     else:
         # Linear fallback for synthetic / minimal SPT files without a story table (e.g. unit tests).
         for _, w in ins:
